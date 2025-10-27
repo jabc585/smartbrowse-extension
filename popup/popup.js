@@ -260,8 +260,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     try {
       const pong = await safeSendMessage({ action: 'gemini.ping' });
-      if (pong?.success) setDiag(diagPing, `${pong.data.pong} (${pong.data.latency}ms)`);
-      else setDiag(diagPing, 'ERROR');
+      if (pong?.success) {
+        setDiag(diagPing, `${pong.data.pong} (${pong.data.latency}ms)`);
+      } else if (pong?.errorCode === 'MISSING_API_KEY' || /api key|apiKey|Missing API key/i.test(pong?.error || '')) {
+        setDiag(diagPing, 'NO KEY');
+        setDiag(diagKey, 'NO');
+        showPopupError('API key missing — open Options to configure your Gemini API key');
+      } else {
+        setDiag(diagPing, 'ERROR');
+      }
     } catch (_) { setDiag(diagPing, 'ERROR'); }
   });
 

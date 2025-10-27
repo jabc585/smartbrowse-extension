@@ -14,7 +14,8 @@
 class SmartBrowseContent {
     constructor() {
         this.config = {
-            MAX_CONTENT_LENGTH: 15000,
+            // Limit the amount of extracted page text to avoid huge payloads
+            MAX_CONTENT_LENGTH: 12000,
             AUTO_SUGGEST_THRESHOLD: 3000,
             FLOATING_BTN_TIMEOUT: 3000,
             HOTSPOT_MARGIN: 32
@@ -34,6 +35,10 @@ class SmartBrowseContent {
 
     async init() {
         try {
+            // Defensive: only initialize on real pages (http/https). Content scripts
+            // are usually injected by manifest matches, but check to avoid internal pages.
+            if (!/^https?:$/.test(location.protocol)) return;
+
             await this.loadSettings();
             this.setupCoreSystems();
             this.log('info', 'content.initialized');
@@ -251,30 +256,42 @@ class SmartBrowseContent {
 
     // === Event Handling ===
     setupEventListeners() {
-        // Text selection detection
-        document.addEventListener('selectionchange', () => {
+        // Text selection detection (debounced)
+        const selectionHandler = () => {
             const selectedText = this.getSelectedText();
             if (selectedText) {
                 this.state.lastSelection = selectedText;
                 this.showFloatingButton();
             }
-        });
+        };
+        document.addEventListener('selectionchange', this.debounce(selectionHandler, 150));
 
-        // Hotspot detection (top-right corner)
-        document.addEventListener('mousemove', (e) => {
+        // Hotspot detection (top-right corner) (debounced)
+        const hotspotHandler = (e) => {
             if (e.clientX > window.innerWidth - this.config.HOTSPOT_MARGIN && 
                 e.clientY < this.config.HOTSPOT_MARGIN * 2) {
                 this.showFloatingButton();
             }
-        });
+        };
+        document.addEventListener('mousemove', this.debounce(hotspotHandler, 80));
 
-        // Keyboard shortcuts
-        document.addEventListener('keydown', (e) => {
+        // Keyboard shortcuts (debounced handler for frequent repeats)
+        const keyHandler = (e) => {
             if (e.ctrlKey && e.shiftKey && e.key === 'S') {
                 e.preventDefault();
                 this.processContent('summarize', this.extractPageContent());
             }
-        });
+        };
+        document.addEventListener('keydown', this.debounce(keyHandler, 120));
+    }
+
+    // Lightweight debounce utility local to the content script
+    debounce(fn, wait = 200) {
+        let t;
+        return (...args) => {
+            clearTimeout(t);
+            t = setTimeout(() => fn.apply(this, args), wait);
+        };
     }
 
     setupMessageListener() {
@@ -629,19 +646,82 @@ class SmartBrowseContent {
         overlay.setAttribute('aria-modal', 'true');
         overlay.setAttribute('aria-label', title);
         
+        const safeContent = this.escapeHtml(content);
+        // If content is large, use a virtualized scroll container to avoid inserting huge DOM
+        const isLarge = (content && content.length > 10000) || (safeContent.split('\n\n').length > 50);
+        const bodyHtml = isLarge
+            ? `<div class="result-body-virtual" style="max-height:380px; overflow:auto; position:relative;"></div>`
+            : `<div class="result-body">${safeContent}</div>`;
+
         overlay.innerHTML = `
             <div class="result-content">
                 <div class="result-header">
                     <h3 class="result-title">${title}</h3>
                     <button class="close-btn" aria-label="Close dialog">Close</button>
                 </div>
-                <div class="result-body">${this.escapeHtml(content)}</div>
+                ${bodyHtml}
                 <div class="result-footer">
                     <button class="result-btn copy-btn" aria-label="Copy to clipboard">Copy</button>
                     <button class="result-btn close-btn" aria-label="Close dialog">Close</button>
                 </div>
             </div>
         `;
+
+        if (isLarge) {
+            const container = overlay.querySelector('.result-body-virtual');
+            // Simple paragraph-based virtualizer
+            const paragraphs = content.split(/\n\n+/).map(p => p.trim()).filter(Boolean);
+            const estHeights = paragraphs.map(p => Math.max(1, Math.ceil(p.length / 80)) * 20);
+            const totalHeight = estHeights.reduce((s, h) => s + h, 0);
+            const spacer = document.createElement('div');
+            spacer.style.height = `${totalHeight}px`;
+            spacer.style.position = 'relative';
+            container.appendChild(spacer);
+
+            const rendered = new Map();
+            const buffer = 5;
+
+            /* eslint-disable security/detect-object-injection */
+            const render = () => {
+                const scrollTop = container.scrollTop;
+                const viewHeight = container.clientHeight;
+                let y = 0; let start = 0;
+                for (let i = 0; i < estHeights.length; i++) {
+                    const h = estHeights[i];
+                    if (y + h > scrollTop) { start = i; break; }
+                    y += h;
+                }
+                let end = start; let y2 = y;
+                while (end < estHeights.length && y2 < scrollTop + viewHeight) { y2 += estHeights[end++]; }
+                const from = Math.max(0, start - buffer);
+                const to = Math.min(paragraphs.length, end + buffer);
+
+                for (const [idx, node] of rendered.entries()) {
+                    if (idx < from || idx >= to) { node.remove(); rendered.delete(idx); }
+                }
+
+                let offsetY = 0; for (let i = 0; i < from; i++) offsetY += estHeights[i];
+                for (let i = from; i < to; i++) {
+                    if (!rendered.has(i)) {
+                        const div = document.createElement('div');
+                        div.className = 'virtual-paragraph';
+                        div.style.position = 'absolute';
+                        div.style.top = `${offsetY}px`;
+                        div.style.left = '0';
+                        div.style.right = '0';
+                        div.style.padding = '6px 8px';
+                        div.textContent = paragraphs[i];
+                        spacer.appendChild(div);
+                        rendered.set(i, div);
+                    }
+                    offsetY += estHeights[i];
+                }
+            };
+            /* eslint-enable security/detect-object-injection */
+
+            container.addEventListener('scroll', this.debounce(render, 50));
+            render();
+        }
 
         document.body.appendChild(overlay);
         this.elements.resultOverlay = overlay;
