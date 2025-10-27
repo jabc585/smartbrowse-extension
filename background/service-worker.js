@@ -56,14 +56,16 @@ class SmartBrowseBackground {
   // === PDF Processing ===
   async importPdfJs() {
     try {
+      // In MV3 service worker, dedicated workers are not available. Use workerless mode.
       if (pdfjsLib?.GlobalWorkerOptions) {
-        pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('libs/pdfjs/pdf.worker.mjs');
+        try { pdfjsLib.GlobalWorkerOptions.workerSrc = undefined; } catch (_) {}
       }
       this.log('info', 'pdfjs.import.success', { source: 'libs/pdfjs' });
       return pdfjsLib;
     } catch (error) {
-      this.log('error', 'pdfjs.import.failed', { error: error.message });
-      throw new Error(`PDF.js initialization failed: ${error.message}`);
+      const msg = error?.message || (typeof error === 'string' ? error : JSON.stringify(error));
+      this.log('error', 'pdfjs.import.failed', { error: msg });
+      throw new Error(`PDF.js initialization failed: ${msg}`);
     }
   }
 
@@ -72,7 +74,7 @@ class SmartBrowseBackground {
     const maxChars = limits.maxChars || this.config.MAX_PDF_CHARS;
 
     try {
-      const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
+      const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer), disableWorker: true });
       const pdfDocument = await loadingTask.promise;
       const totalPages = Math.min(pdfDocument.numPages, maxPages);
       
@@ -100,8 +102,9 @@ class SmartBrowseBackground {
 
       return extractedText.slice(0, maxChars);
     } catch (error) {
-      this.log('error', 'pdf.extraction.failed', { error: error.message });
-      throw error;
+      const msg = error?.message || (typeof error === 'string' ? error : JSON.stringify(error));
+      this.log('error', 'pdf.extraction.failed', { error: msg });
+      throw new Error(msg);
     }
   }
 
@@ -339,8 +342,9 @@ class SmartBrowseBackground {
 
       return await response.arrayBuffer();
     } catch (error) {
-      this.log('error', 'fetch.failed', { url, error: error.message });
-      throw error;
+      const msg = error?.message || (typeof error === 'string' ? error : JSON.stringify(error));
+      this.log('error', 'fetch.failed', { url, error: msg });
+      throw new Error(msg);
     }
   }
 
@@ -357,11 +361,12 @@ class SmartBrowseBackground {
       const result = await this.processMessage(message);
       sendResponse({ success: true, data: result });
     } catch (error) {
+      const msg = error?.message || (typeof error === 'string' ? error : JSON.stringify(error));
       this.log('error', 'message.handler.failed', {
         action: message.action,
-        error: error.message
+        error: msg
       });
-      sendResponse({ success: false, error: error.message });
+      sendResponse({ success: false, error: msg });
     }
   }
 

@@ -242,11 +242,7 @@
   box-shadow: 0 0 0 2px var(--primary-100);
 }
 
-.action-btn span {
-  font-size: 14px;
-  width: 16px;
-  text-align: center;
-}
+/* Removed icon span styling (no icons in buttons) */
 
 /* Loading Overlay */
 .smartbrowse-loading {
@@ -425,9 +421,7 @@
   border-color: var(--primary-600);
 }
 
-.btn-icon {
-  font-size: 12px;
-}
+/* Removed .btn-icon (icons no longer used) */
 
 /* Notifications */
 .smartbrowse-notification {
@@ -500,9 +494,7 @@
   margin-bottom: var(--space-sm);
 }
 
-.suggestion-icon {
-  font-size: 16px;
-}
+/* Removed .suggestion-icon (icons no longer used) */
 
 .suggestion-title {
   font-size: 13px;
