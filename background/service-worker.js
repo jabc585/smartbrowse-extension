@@ -821,8 +821,37 @@ class SmartBrowseBackground {
         return await this.handleProofread(settings, payload);
       case 'gemini.ping':
         return await this.handleApiPing(settings);
+      case 'gemini.diagnostic':
+        return await this.handleApiDiagnostic(settings);
       default:
         throw new Error(`Unsupported action: ${action}`);
+    }
+  }
+
+  // Lightweight diagnostic that performs a minimal API call to validate apiKey/model/endpoint
+  async handleApiDiagnostic(settings) {
+    const apiKey = settings.apiKey;
+    const model = settings.model || 'gemini-2.0-flash-exp';
+    const probePrompt = 'Ping check. Respond with OK.';
+    try {
+      const start = Date.now();
+      // Call the API once without retries (use executeApiRequest directly)
+      const version = 'v1beta';
+      try {
+        const resp = await this.executeApiRequest(version, this.normalizeModel(model), apiKey, {
+          contents: [{ parts: [{ text: probePrompt }] }],
+          generationConfig: { temperature: 0.0, maxOutputTokens: 8 }
+        });
+        const latency = Date.now() - start;
+        return { ok: true, latency, text: (resp?.text || '').slice(0, 200) };
+      } catch (err) {
+        const status = err?.status || null;
+        const msg = typeof err?.message === 'string' ? err.message : String(err || '');
+        return { ok: false, status, message: msg.slice ? msg.slice(0, 1000) : msg };
+      }
+    } catch (e) {
+      const msg = e?.message || String(e);
+      return { ok: false, status: null, message: msg.slice ? msg.slice(0, 1000) : msg };
     }
   }
 

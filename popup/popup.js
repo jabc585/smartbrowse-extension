@@ -270,6 +270,20 @@ document.addEventListener('DOMContentLoaded', () => {
         setDiag(diagPing, 'ERROR');
       }
     } catch (_) { setDiag(diagPing, 'ERROR'); }
+
+    // Additionally run the new lightweight API diagnostic and display result
+    try {
+      const diag = await safeSendMessage({ action: 'gemini.diagnostic' });
+      if (diag?.success && diag.data) {
+        const d = diag.data;
+        if (d.ok) setDiag(diagPing, `API OK (${d.latency}ms)`);
+        else setDiag(diagPing, `API ERR status=${d.status} msg=${(d.message || '').slice(0,80)}`);
+      } else if (diag?.error) {
+        setDiag(diagPing, `API ERR: ${String(diag.error).slice(0,80)}`);
+      }
+    } catch (e) {
+      setDiag(diagPing, 'API DIAG ERROR');
+    }
   });
 
   copyLogsBtn?.addEventListener('click', async () => {
