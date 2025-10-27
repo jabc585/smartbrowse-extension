@@ -1,0 +1,28 @@
+body {
+  margin: 0;
+  font-family: system-ui, Arial, sans-serif;
+}
+
+.container {
+  padding: 16px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 10px 0;
+}
+
+button {
+  padding: 8px 12px;
+  border: 1px solid #dadce0;
+  background: #f8f9fa;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.status {
+  margin-top: 8px;
+  color: #137333;
+}

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SmartBrowse</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="popup-container">
+    <div class="popup-header">
+      <div class="header-title">
+        <h1>SmartBrowse</h1>
+        <span class="version">v1.0</span>
+      </div>
+      <div class="status-indicator" id="status-indicator" role="status" aria-live="polite">
+        <span class="status-dot"></span>
+        <span class="status-text">Active</span>
+      </div>
+    </div>
+
+    <div class="popup-section">
+      <label class="section-label">Target Language</label>
+      <select id="language-select" class="language-select" aria-label="Select target language">
+        <option value="en">English (en)</option>
+        <option value="es">Spanish (es)</option>
+        <option value="fr">French (fr)</option>
+        <option value="de">German (de)</option>
+        <option value="it">Italian (it)</option>
+        <option value="pt">Portuguese (pt)</option>
+        <option value="pt-BR">Portuguese – Brazil (pt-BR)</option>
+        <option value="zh">Chinese – Simplified (zh)</option>
+        <option value="zh-TW">Chinese – Traditional (zh-TW)</option>
+        <option value="ja">Japanese (ja)</option>
+        <option value="ko">Korean (ko)</option>
+        <option value="ru">Russian (ru)</option>
+        <option value="ar">Arabic (ar)</option>
+        <option value="hi">Hindi (hi)</option>
+        <option value="tr">Turkish (tr)</option>
+        <option value="nl">Dutch (nl)</option>
+        <option value="sv">Swedish (sv)</option>
+      </select>
+    </div>
+
+    <div class="popup-actions">
+      <button id="summarize-btn" class="action-btn primary">
+        <span class="btn-icon">📄</span>
+        <span class="btn-text">Summarize Page</span>
+      </button>
+      
+      <button id="translate-btn" class="action-btn primary">
+        <span class="btn-icon">🌐</span>
+        <span class="btn-text">Translate Page</span>
+      </button>
+      
+      <button id="simplify-btn" class="action-btn">
+        <span class="btn-icon">✨</span>
+        <span class="btn-text">Simplify Content</span>
+      </button>
+      
+      <button id="proofread-btn" class="action-btn">
+        <span class="btn-icon">🔍</span>
+        <span class="btn-text">Proofread Text</span>
+      </button>
+    </div>
+
+    <div class="popup-section">
+      <label class="section-label">Diagnostics</label>
+      <div class="diagnostics" id="diagnostics" aria-live="polite">
+        <div class="diag-row"><span>Storage:</span><span id="diag-storage">–</span></div>
+        <div class="diag-row"><span>Service Worker:</span><span id="diag-sw">–</span></div>
+        <div class="diag-row"><span>API Key configured:</span><span id="diag-key">–</span></div>
+        <div class="diag-row"><span>Gemini ping:</span><span id="diag-ping">–</span></div>
+      </div>
+      <div class="diag-actions">
+        <button id="run-diagnostics" class="footer-btn" aria-label="Run diagnostics">Run Diagnostics</button>
+        <button id="copy-logs" class="footer-btn" aria-label="Copy logs">Copy Logs</button>
+        <button id="clear-logs" class="footer-btn" aria-label="Clear logs">Clear Logs</button>
+      </div>
+    </div>
+
+    <div class="popup-footer">
+      <button id="settings-btn" class="footer-btn">
+        <span class="btn-icon">⚙️</span>
+        Settings
+      </button>
+      <button id="feedback-btn" class="footer-btn">
+        <span class="btn-icon">💬</span>
+        Feedback
+      </button>
+      <div class="row" style="margin-top:8px;">
+        <button id="summarize-pdf-btn">Summarize current PDF</button>
+      </div>
+      <div id="pdf-result" style="margin-top:8px; max-height: 320px; overflow:auto; white-space: pre-wrap; font-size: 12px; border: 1px solid #ddd; padding: 8px; display:none;"></div>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
