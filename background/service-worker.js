@@ -1,3 +1,4 @@
+import * as pdfjsLib from '../libs/pdfjs/pdf.mjs';
 // SmartBrowse Background Service Worker - Professional Refactor
 class SmartBrowseBackground {
   constructor() {
@@ -12,6 +13,11 @@ class SmartBrowseBackground {
     };
     
     this.logs = [];
+    try {
+      if (pdfjsLib?.GlobalWorkerOptions) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('libs/pdfjs/pdf.worker.mjs');
+      }
+    } catch (_) {}
     this.init();
   }
 
@@ -50,17 +56,14 @@ class SmartBrowseBackground {
   // === PDF Processing ===
   async importPdfJs() {
     try {
-      const pdfUrl = chrome.runtime.getURL('libs/pdfjs/pdf.mjs');
-      const workerUrl = chrome.runtime.getURL('libs/pdfjs/pdf.worker.mjs');
-      const pdfjsLib = await import(pdfUrl);
       if (pdfjsLib?.GlobalWorkerOptions) {
-        pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
+        pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('libs/pdfjs/pdf.worker.mjs');
       }
       this.log('info', 'pdfjs.import.success', { source: 'libs/pdfjs' });
       return pdfjsLib;
     } catch (error) {
       this.log('error', 'pdfjs.import.failed', { error: error.message });
-      throw new Error(`PDF.js not found in libs/pdfjs: ${error.message}`);
+      throw new Error(`PDF.js initialization failed: ${error.message}`);
     }
   }
 

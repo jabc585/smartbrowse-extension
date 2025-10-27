@@ -64,7 +64,7 @@ class SmartBrowseContent {
     injectFloatingButton() {
         this.elements.floatingBtn = document.createElement('div');
         this.elements.floatingBtn.className = 'smartbrowse-floating-btn';
-        this.elements.floatingBtn.innerHTML = '🤖';
+        this.elements.floatingBtn.textContent = 'SB';
         this.elements.floatingBtn.title = 'SmartBrowse AI Assistant';
         this.elements.floatingBtn.setAttribute('role', 'button');
         this.elements.floatingBtn.setAttribute('aria-label', 'Open SmartBrowse tools');
@@ -124,7 +124,6 @@ class SmartBrowseContent {
         const isPdf = this.isPdfDocument();
         const pdfButton = isPdf ? `
             <button class="action-btn" data-action="pdf-full" aria-label="Summarize full PDF">
-                <span>🧩</span>
                 Summarize full PDF
             </button>` : '';
 
@@ -135,22 +134,10 @@ class SmartBrowseContent {
                     <button class="close-btn" aria-label="Close toolbar">×</button>
                 </div>
                 <div class="toolbar-actions">
-                    <button class="action-btn" data-action="summarize" aria-label="Summarize">
-                        <span>📄</span>
-                        Summarize
-                    </button>
-                    <button class="action-btn" data-action="translate" aria-label="Translate">
-                        <span>🌐</span>
-                        Translate
-                    </button>
-                    <button class="action-btn" data-action="simplify" aria-label="Simplify">
-                        <span>✨</span>
-                        Simplify
-                    </button>
-                    <button class="action-btn" data-action="proofread" aria-label="Proofread">
-                        <span>🔍</span>
-                        Proofread
-                    </button>
+                    <button class="action-btn" data-action="summarize" aria-label="Summarize">Summarize</button>
+                    <button class="action-btn" data-action="translate" aria-label="Translate">Translate</button>
+                    <button class="action-btn" data-action="simplify" aria-label="Simplify">Simplify</button>
+                    <button class="action-btn" data-action="proofread" aria-label="Proofread">Proofread</button>
                     ${pdfButton}
                 </div>
             </div>
@@ -431,7 +418,6 @@ class SmartBrowseContent {
         suggestion.innerHTML = `
             <div class="suggestion-content">
                 <div class="suggestion-header">
-                    <span class="suggestion-icon">💡</span>
                     <span class="suggestion-title">SmartBrowse Suggestion</span>
                 </div>
                 <div class="suggestion-text">Long article detected. Would you like to summarize it?</div>
@@ -555,18 +541,12 @@ class SmartBrowseContent {
             <div class="result-content">
                 <div class="result-header">
                     <h3 class="result-title">${title}</h3>
-                    <button class="close-btn" aria-label="Close dialog">×</button>
+                    <button class="close-btn" aria-label="Close dialog">Close</button>
                 </div>
                 <div class="result-body">${this.escapeHtml(content)}</div>
                 <div class="result-footer">
-                    <button class="result-btn copy-btn" aria-label="Copy to clipboard">
-                        <span class="btn-icon">📋</span>
-                        Copy
-                    </button>
-                    <button class="result-btn close-btn" aria-label="Close dialog">
-                        <span class="btn-icon">✕</span>
-                        Close
-                    </button>
+                    <button class="result-btn copy-btn" aria-label="Copy to clipboard">Copy</button>
+                    <button class="result-btn close-btn" aria-label="Close dialog">Close</button>
                 </div>
             </div>
         `;
