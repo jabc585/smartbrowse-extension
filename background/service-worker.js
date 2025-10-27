@@ -17,7 +17,9 @@ class SmartBrowseBackground {
       if (pdfjsLib?.GlobalWorkerOptions) {
         pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('libs/pdfjs/pdf.worker.mjs');
       }
-    } catch (_) {}
+    } catch (e) {
+      this.log('warn', 'pdfjs.worker.init.failed', { error: e?.message || String(e) });
+    }
     this.init();
   }
 
@@ -58,7 +60,7 @@ class SmartBrowseBackground {
     try {
       // In MV3 service worker, dedicated workers are not available. Use workerless mode.
       if (pdfjsLib?.GlobalWorkerOptions) {
-        try { pdfjsLib.GlobalWorkerOptions.workerSrc = undefined; } catch (_) {}
+        try { pdfjsLib.GlobalWorkerOptions.workerSrc = undefined; } catch (e) { this.log('warn', 'pdfjs.worker.config', { error: e?.message || String(e) }); }
       }
       this.log('info', 'pdfjs.import.success', { source: 'libs/pdfjs' });
       return pdfjsLib;
@@ -285,13 +287,17 @@ class SmartBrowseBackground {
     const model = settings.model;
     const apiKey = settings.apiKey;
     const language = lang || settings.language || 'en';
-    for (let i = 0; i < chunks.length; i++) {
+    for (const [i, chunk] of chunks.entries()) {
+      if (typeof chunk !== 'string') {
+        this.log('error', 'chunk.invalid', { index: i });
+        continue;
+      }
       const prefix = language && language !== 'en'
         ? `Resume el siguiente fragmento del PDF en ${language}. Mantén los puntos clave, sin redundancias. Fragmento ${i + 1} de ${chunks.length}:\n\n`
         : `Summarize this PDF fragment in concise bullet points. Keep key facts, no redundancy. Fragment ${i + 1} of ${chunks.length}:\n\n`;
-      const prompt = `${prefix}${chunks[i]}`;
+      const prompt = `${prefix}${chunk}`;
       const resp = await this.callGeminiAPI(model, apiKey, prompt);
-      partialSummaries.push(resp.text);
+      partialSummaries.push(resp?.text || '');
       await new Promise(r => setTimeout(r, this.config.REQUEST_DELAY));
     }
     const finalPrompt = language && language !== 'en'
@@ -337,8 +343,11 @@ class SmartBrowseBackground {
   async summarizeChunksOffscreen(chunks, language) {
     const partialSummaries = [];
 
-    for (let i = 0; i < chunks.length; i++) {
-      const chunk = chunks[i];
+    for (const [i, chunk] of chunks.entries()) {
+      if (typeof chunk !== 'string') {
+        this.log('error', 'chunk.invalid', { index: i });
+        continue;
+      }
       const prompt = language && language !== 'en'
         ? `Resume en ${language} el siguiente contenido en puntos claros:\n\n${chunk}`
         : `Summarize this content into clear bullet points:\n\n${chunk}`;
@@ -433,13 +442,17 @@ class SmartBrowseBackground {
           justification: 'Parse and extract text from PDFs using PDF.js in a DOM context.'
         });
       }
-    } catch (_) {}
+    } catch (e) {
+      this.log('warn', 'offscreen.ensure.failed', { error: e?.message || String(e) });
+    }
     // Ping to ensure listener is ready
     try {
       await new Promise((resolve) => {
         chrome.runtime.sendMessage({ action: 'offscreen.ping' }, () => resolve());
       });
-    } catch (_) {}
+    } catch (e) {
+      this.log('warn', 'offscreen.ping.failed', { error: e?.message || String(e) });
+    }
   }
 
   async extractPdfViaOffscreen(pdfUrl, limits) {
@@ -516,18 +529,20 @@ class SmartBrowseBackground {
       throw new Error('Please configure your Gemini API key in extension settings');
     }
 
-    const actionMap = {
-      'gemini.summarize': () => this.handleSummarize(settings, payload),
-      'gemini.translate': () => this.handleTranslate(settings, payload),
-      'gemini.simplify': () => this.handleSimplify(settings, payload),
-      'gemini.proofread': () => this.handleProofread(settings, payload),
-      'gemini.ping': () => this.handleApiPing(settings)
-    };
-
-    const handler = actionMap[action];
-    if (!handler) throw new Error(`Unsupported action: ${action}`);
-
-    return await handler();
+    switch (action) {
+      case 'gemini.summarize':
+        return await this.handleSummarize(settings, payload);
+      case 'gemini.translate':
+        return await this.handleTranslate(settings, payload);
+      case 'gemini.simplify':
+        return await this.handleSimplify(settings, payload);
+      case 'gemini.proofread':
+        return await this.handleProofread(settings, payload);
+      case 'gemini.ping':
+        return await this.handleApiPing(settings);
+      default:
+        throw new Error(`Unsupported action: ${action}`);
+    }
   }
 
   async handleSummarize(settings, payload) {
@@ -586,7 +601,9 @@ class SmartBrowseBackground {
       try {
         const syncKey = await new Promise((resolve) => chrome.storage.sync.get({ apiKey: '' }, resolve));
         apiKey = syncKey.apiKey || '';
-      } catch (_) {}
+      } catch (e) {
+        this.log('warn', 'getStoredSettings.syncKey.failed', { error: e?.message || String(e) });
+      }
     }
     return { ...syncValues, apiKey };
   }
@@ -605,8 +622,8 @@ class SmartBrowseBackground {
       language: 'en',
       autoSummary: false
     };
-    try { await chrome.storage.sync.set(syncDefaults); } catch (_) {}
-    try { await chrome.storage.local.set({ apiKey: '' }); } catch (_) {}
+  try { await chrome.storage.sync.set(syncDefaults); } catch (e) { this.log('warn', 'initializeDefaultSettings.sync.failed', { error: e?.message || String(e) }); }
+  try { await chrome.storage.local.set({ apiKey: '' }); } catch (e) { this.log('warn', 'initializeDefaultSettings.local.failed', { error: e?.message || String(e) }); }
   }
 
   // === Logging System ===
