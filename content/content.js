@@ -1,6 +1,15 @@
 /**
- * SmartBrowse Content Script - Professional Refactor
- * Enhanced with better architecture, error handling, and performance
+ * SmartBrowse Content Script
+ * Comentarios en español:
+ * Este archivo se ejecuta dentro de la página (content script). Sus
+ * responsabilidades principales son:
+ * - Detectar selección de texto y mostrar el botón flotante y la toolbar.
+ * - Extraer el contenido principal de la página para enviarlo al Service Worker.
+ * - Gestionar la interfaz en página (mostrar overlays con resultados).
+ * - Escuchar mensajes del Service Worker (por ejemplo, para mostrar resultados).
+ *
+ * Notas de seguridad/UX: preferimos limitar el tamaño del texto extraído y
+ * evitar inyectar HTML sin sanitizar (uso de textContent o creación DOM).
  */
 class SmartBrowseContent {
     constructor() {
@@ -61,6 +70,9 @@ class SmartBrowseContent {
     }
 
     // === UI Management ===
+    // Comentario (es): inyecta el botón flotante en la página.
+    // Se separa la creación del elemento y los manejadores para mantener
+    // el código modular y accesible.
     injectFloatingButton() {
         this.elements.floatingBtn = document.createElement('div');
         this.elements.floatingBtn.className = 'smartbrowse-floating-btn';
@@ -77,7 +89,8 @@ class SmartBrowseContent {
     }
 
     attachFloatingButtonEvents() {
-        // Click handler
+        // Comentario (es): eventos asociados al botón flotante (click,
+        // accesibilidad por teclado, y comportamiento global para cerrar la toolbar).
         this.elements.floatingBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             this.toggleToolbar();
@@ -121,27 +134,71 @@ class SmartBrowseContent {
         toolbar.setAttribute('role', 'region');
         toolbar.setAttribute('aria-label', 'SmartBrowse toolbar');
         
-        const isPdf = this.isPdfDocument();
-        const pdfButton = isPdf ? `
-            <button class="action-btn" data-action="pdf-full" aria-label="Summarize full PDF">
-                Summarize full PDF
-            </button>` : '';
+        // Create toolbar structure using DOM APIs
+        const toolbarContent = document.createElement('div');
+        toolbarContent.className = 'smartbrowse-toolbar-content';
 
-        toolbar.innerHTML = `
-            <div class="smartbrowse-toolbar-content">
-                <div class="toolbar-header">
-                    <span>SmartBrowse</span>
-                    <button class="close-btn" aria-label="Close toolbar">×</button>
-                </div>
-                <div class="toolbar-actions">
-                    <button class="action-btn" data-action="summarize" aria-label="Summarize">Summarize</button>
-                    <button class="action-btn" data-action="translate" aria-label="Translate">Translate</button>
-                    <button class="action-btn" data-action="simplify" aria-label="Simplify">Simplify</button>
-                    <button class="action-btn" data-action="proofread" aria-label="Proofread">Proofread</button>
-                    ${pdfButton}
-                </div>
-            </div>
-        `;
+        // Create header
+        const header = document.createElement('div');
+        header.className = 'toolbar-header';
+
+        const titleSpan = document.createElement('span');
+        titleSpan.textContent = 'SmartBrowse';
+
+        const closeBtn = document.createElement('button');
+        closeBtn.className = 'close-btn';
+        closeBtn.setAttribute('aria-label', 'Close toolbar');
+        closeBtn.textContent = '×';
+
+        header.appendChild(titleSpan);
+        header.appendChild(closeBtn);
+
+        // Create actions container
+        const actionsDiv = document.createElement('div');
+        actionsDiv.className = 'toolbar-actions';
+
+        const summarizeBtn = document.createElement('button');
+        summarizeBtn.className = 'action-btn';
+        summarizeBtn.setAttribute('data-action', 'summarize');
+        summarizeBtn.setAttribute('aria-label', 'Summarize');
+        summarizeBtn.textContent = 'Summarize';
+
+        // Add PDF button if needed
+        if (this.isPdfDocument()) {
+            const pdfButton = document.createElement('button');
+            pdfButton.className = 'action-btn';
+            pdfButton.setAttribute('data-action', 'pdf-full');
+            pdfButton.setAttribute('aria-label', 'Summarize full PDF');
+            pdfButton.textContent = 'Summarize full PDF';
+            actionsDiv.appendChild(pdfButton);
+        }
+
+        // Add remaining action buttons
+        const translateBtn = document.createElement('button');
+        translateBtn.className = 'action-btn';
+        translateBtn.setAttribute('data-action', 'translate');
+        translateBtn.setAttribute('aria-label', 'Translate');
+        translateBtn.textContent = 'Translate';
+        actionsDiv.appendChild(translateBtn);
+
+        const simplifyBtn = document.createElement('button');
+        simplifyBtn.className = 'action-btn';
+        simplifyBtn.setAttribute('data-action', 'simplify');
+        simplifyBtn.setAttribute('aria-label', 'Simplify');
+        simplifyBtn.textContent = 'Simplify';
+        actionsDiv.appendChild(simplifyBtn);
+
+        const proofreadBtn = document.createElement('button');
+        proofreadBtn.className = 'action-btn';
+        proofreadBtn.setAttribute('data-action', 'proofread');
+        proofreadBtn.setAttribute('aria-label', 'Proofread');
+        proofreadBtn.textContent = 'Proofread';
+        actionsDiv.appendChild(proofreadBtn);
+
+        // Add everything to the toolbar
+        toolbarContent.appendChild(header);
+        toolbarContent.appendChild(actionsDiv);
+        toolbar.appendChild(toolbarContent);
 
         return toolbar;
     }
@@ -282,38 +339,44 @@ class SmartBrowseContent {
         const pageContent = this.extractPageContent();
         const isPdf = this.isPdfDocument();
 
-        const actionHandlers = {
-            summarize: () => {
+        // Use switch statement instead of object lookup for better security
+        let validAction = true;
+        switch (action) {
+            case 'summarize':
                 if (isPdf && !selectedText) {
                     this.summarizeFullPdf();
                 } else {
                     this.processContent('summarize', selectedText || pageContent);
                 }
-            },
-            translate: () => {
+                break;
+            case 'translate':
                 this.processContent('translate', selectedText || pageContent);
-            },
-            simplify: () => {
+                break;
+            case 'simplify':
                 this.processContent('simplify', selectedText || pageContent);
-            },
-            proofread: () => {
+                break;
+            case 'proofread':
                 this.processContent('proofread', selectedText || pageContent);
-            },
-            'pdf-full': () => {
+                break;
+            case 'pdf-full':
                 this.summarizeFullPdf();
-            }
-        };
+                break;
+            default:
+                validAction = false;
+                this.showNotification(`Action "${action}" not available`, 'warning');
+                break;
+        }
 
-        const handler = actionHandlers[action];
-        if (handler) {
-            handler();
+        if (validAction) {
             this.hideToolbar();
-        } else {
-            this.showNotification(`Action "${action}" not available`, 'warning');
         }
     }
 
     async processContent(action, content, options = {}) {
+        // Comentario (es): este método envía el contenido al Service Worker
+        // solicitando la acción indicada (summarize/translate/etc.) y
+        // muestra el resultado en un overlay. Protege contra concurrencia
+        // y contenido vacío.
         if (this.state.isProcessing) {
             this.showNotification('Another operation is in progress', 'warning');
             return;
@@ -354,6 +417,9 @@ class SmartBrowseContent {
     }
 
     extractPageContent() {
+        // Comentario (es): intenta extraer el contenido principal de la página
+        // buscando selectores semánticos (article, main, etc.). Si no los
+        // encuentra, devuelve el texto completo del body ya limpiado y truncado.
         const contentSelectors = [
             'article',
             'main',
@@ -409,24 +475,48 @@ class SmartBrowseContent {
         this.showAutoSuggestion(content);
     }
 
-    showAutoSuggestion(content) {
+    showAutoSuggestion(pageContent) {
         const suggestion = document.createElement('div');
         suggestion.className = 'smartbrowse-suggestion';
         suggestion.setAttribute('role', 'dialog');
         suggestion.setAttribute('aria-modal', 'false');
         
-        suggestion.innerHTML = `
-            <div class="suggestion-content">
-                <div class="suggestion-header">
-                    <span class="suggestion-title">SmartBrowse Suggestion</span>
-                </div>
-                <div class="suggestion-text">Long article detected. Would you like to summarize it?</div>
-                <div class="suggestion-actions">
-                    <button class="suggestion-btn primary" aria-label="Summarize now">Summarize</button>
-                    <button class="suggestion-btn secondary" aria-label="Dismiss suggestion">Dismiss</button>
-                </div>
-            </div>
-        `;
+        // Create suggestion content using DOM APIs
+        const suggestionContent = document.createElement('div');
+        suggestionContent.className = 'suggestion-content';
+
+        const header = document.createElement('div');
+        header.className = 'suggestion-header';
+
+        const title = document.createElement('span');
+        title.className = 'suggestion-title';
+        title.textContent = 'SmartBrowse Suggestion';
+        header.appendChild(title);
+
+        const text = document.createElement('div');
+        text.className = 'suggestion-text';
+        text.textContent = 'Long article detected. Would you like to summarize it?';
+
+        const actions = document.createElement('div');
+        actions.className = 'suggestion-actions';
+
+        const summarizeBtn = document.createElement('button');
+        summarizeBtn.className = 'suggestion-btn primary';
+        summarizeBtn.setAttribute('aria-label', 'Summarize now');
+        summarizeBtn.textContent = 'Summarize';
+
+        const dismissBtn = document.createElement('button');
+        dismissBtn.className = 'suggestion-btn secondary';
+        dismissBtn.setAttribute('aria-label', 'Dismiss suggestion');
+        dismissBtn.textContent = 'Dismiss';
+
+        actions.appendChild(summarizeBtn);
+        actions.appendChild(dismissBtn);
+
+        suggestionContent.appendChild(header);
+        suggestionContent.appendChild(text);
+        suggestionContent.appendChild(actions);
+        suggestion.appendChild(suggestionContent);
 
         document.body.appendChild(suggestion);
         this.positionSuggestion(suggestion);
@@ -435,7 +525,7 @@ class SmartBrowseContent {
         suggestion.querySelector('.suggestion-btn.primary').addEventListener('click', async (e) => {
             e.stopPropagation();
             suggestion.remove();
-            await this.processContent('summarize', content);
+            await this.processContent('summarize', pageContent);
         });
 
         suggestion.querySelector('.suggestion-btn.secondary').addEventListener('click', (e) => {
@@ -480,7 +570,9 @@ class SmartBrowseContent {
                     const origin = `${u.protocol}//${u.host}/*`;
                     await new Promise((resolve) => chrome.permissions.request({ origins: [origin] }, resolve));
                 }
-            } catch (_) {}
+            } catch (error) {
+                console.error('Failed to request permissions:', error);
+            }
             
             const response = await chrome.runtime.sendMessage({
                 action: 'pdf.extractAndSummarize',
@@ -626,23 +718,33 @@ class SmartBrowseContent {
     }
 
     getLoadingMessage(action) {
-        const messages = {
-            summarize: 'Generating summary...',
-            translate: 'Translating content...',
-            simplify: 'Simplifying content...',
-            proofread: 'Proofreading content...'
-        };
-        return messages[action] || 'Processing...';
+        switch (action) {
+            case 'summarize':
+                return 'Generating summary...';
+            case 'translate':
+                return 'Translating content...';
+            case 'simplify':
+                return 'Simplifying content...';
+            case 'proofread':
+                return 'Proofreading content...';
+            default:
+                return 'Processing...';
+        }
     }
 
     getActionTitle(action) {
-        const titles = {
-            summarize: 'Summary',
-            translate: 'Translation',
-            simplify: 'Simplified Content',
-            proofread: 'Proofread Result'
-        };
-        return titles[action] || 'Result';
+        switch (action) {
+            case 'summarize':
+                return 'Summary';
+            case 'translate':
+                return 'Translation';
+            case 'simplify':
+                return 'Simplified Content';
+            case 'proofread':
+                return 'Proofread Result';
+            default:
+                return 'Result';
+        }
     }
 
     injectStyles() {

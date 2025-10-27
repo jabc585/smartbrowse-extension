@@ -1,10 +1,21 @@
 import * as pdfjsLib from '../libs/pdfjs/pdf.mjs';
 
+/*
+  Comentarios en español:
+  Código que se ejecuta dentro del documento offscreen. Su cometido es:
+  - Descargar el PDF (fetch) en un arrayBuffer.
+  - Extraer texto con PDF.js (si está disponible texto seleccionable).
+  - Rasterizar páginas a imágenes (OffscreenCanvas) para hacer OCR cuando
+    el PDF es escaneado o no contiene texto legible.
+  Este proceso corre en offscreen para no bloquear el service worker.
+*/
 try {
   if (pdfjsLib?.GlobalWorkerOptions) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('libs/pdfjs/pdf.worker.mjs');
   }
-} catch (_) {}
+} catch (error) {
+  console.error('Failed to set PDF.js worker source:', error);
+}
 
 async function fetchArrayBuffer(url) {
   const resp = await fetch(url, { method: 'GET' });

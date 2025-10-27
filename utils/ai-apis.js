@@ -1,4 +1,4 @@
-class AIService {
+export class AIService {
   static async isAIAvailable() {
     return !!(window.ai && 
              window.ai.summarizer && 

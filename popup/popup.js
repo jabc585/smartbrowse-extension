@@ -1,4 +1,9 @@
 document.addEventListener('DOMContentLoaded', () => {
+  // Comentarios en español:
+  // Este archivo maneja la UI del popup de la extensión. Expone acciones
+  // que invocan al content script (resumir, traducir, etc.) y muestra
+  // diagnósticos y resultados (ej. resumen de PDF).
+  // Las cadenas de la UI están en inglés por diseño.
   const summarizeBtn = document.getElementById('summarize-btn');
   const translateBtn = document.getElementById('translate-btn');
   const simplifyBtn = document.getElementById('simplify-btn');
@@ -46,6 +51,66 @@ document.addEventListener('DOMContentLoaded', () => {
     try { chrome.runtime.sendMessage(msg, resolve); } catch (_) { resolve({ success: false, error: 'Message failed' }); }
   });
 
+  // Small helper to set diagnostic fields safely
+  function setDiag(el, text) {
+    try {
+      if (!el) return;
+      // Accept either an element or an id string
+      const node = (typeof el === 'string') ? document.getElementById(el) : el;
+      if (!node) return;
+      // If the diag element contains child .status-text, update that, otherwise update textContent
+      const inner = node.querySelector && node.querySelector('.status-text');
+      if (inner) inner.textContent = text;
+      else node.textContent = text;
+    } catch (error) {
+      // Log but don't break diagnostics UI
+      console.debug('Failed to update diagnostic display:', error);
+    }
+  }
+
+  // Comentario (es): muestra un mensaje de error persistente en el popup.
+  // Se reutiliza el indicador de estado si está presente; en caso contrario
+  // crea un banner temporal dentro del DOM del popup.
+  // Show a transient error banner in the popup (uses status-indicator if present)
+  function showPopupError(message, timeout = 5000) {
+    try {
+      if (statusIndicator) {
+        const text = statusIndicator.querySelector('.status-text');
+        const dot = statusIndicator.querySelector('.status-dot');
+        if (text) {
+          const prev = text.textContent;
+          text.textContent = message;
+          if (dot) dot.style.background = '#ea4335';
+          setTimeout(() => {
+            text.textContent = prev || '';
+            if (dot) dot.style.background = '#34a853';
+          }, timeout);
+          return;
+        }
+      }
+
+      // Fallback: create inline alert
+      let alertEl = document.getElementById('sb-popup-alert');
+      if (!alertEl) {
+        alertEl = document.createElement('div');
+        alertEl.id = 'sb-popup-alert';
+        alertEl.style.cssText = 'background:#fee; color:#900; padding:8px; margin:6px 0; border-radius:4px; font-size:13px;';
+        const container = document.body || document.documentElement;
+        container.insertBefore(alertEl, container.firstChild);
+      }
+      alertEl.textContent = message;
+      setTimeout(() => {
+        try {
+          alertEl?.remove();
+        } catch (error) {
+          console.debug('Failed to remove alert element:', error);
+        }
+      }, timeout);
+    } catch (error) {
+      console.error('Failed to show alert:', error);
+    }
+  }
+
 
   try {
     chrome.storage.sync.get({ language: 'en', enabled: true }, (res) => {
@@ -73,7 +138,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const u = new URL(url);
         const origin = `${u.protocol}//${u.host}/*`;
         await new Promise((resolve) => chrome.permissions.request({ origins: [origin] }, resolve));
-      } catch (_) {}
+      } catch (error) {
+        console.error('Failed to request permissions:', error);
+      }
 
       // get language from settings
       const settings = await safeSendMessage({ action: 'getSettings' });
@@ -83,7 +150,12 @@ document.addEventListener('DOMContentLoaded', () => {
       if (res?.success) {
         pdfResultEl.textContent = res.data;
       } else {
-        pdfResultEl.textContent = `Error: ${res?.error || 'Unknown error'}`;
+        const errMsg = res?.error || 'Unknown error';
+        pdfResultEl.textContent = `Error: ${errMsg}`;
+        // Helpful hint for common API issues
+        if (/api|key|401|403|permission/i.test(errMsg)) {
+          showPopupError('API error detected — please check your API Key in Options');
+        }
       }
     } catch (e) {
       pdfResultEl.textContent = `Error: ${String(e)}`;
@@ -91,7 +163,9 @@ document.addEventListener('DOMContentLoaded', () => {
       summarizePdfBtn.disabled = false;
     }
   });
-  } catch (_) {}
+  } catch (error) {
+    console.error('Failed to initialize PDF summary button:', error);
+  }
 
   function updateStatus(enabled) {
     if (!statusIndicator) return;
@@ -108,7 +182,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
   languageSelect?.addEventListener('change', () => {
     const language = languageSelect.value;
-    try { chrome.storage.sync.set({ language }); } catch (_) {}
+      try {
+        chrome.storage.sync.set({ language }, () => {
+          if (chrome.runtime.lastError) {
+            console.error('Failed to save language setting:', chrome.runtime.lastError);
+          }
+        });
+      } catch (error) {
+        console.error('Failed to save language setting:', error);
+      }
   });
 
   chrome.storage.onChanged?.addListener((changes, area) => {
@@ -138,10 +220,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
   feedbackBtn?.addEventListener('click', () => {
     const url = 'https://github.com/Jab-bee/smartbrowse-extension.git';
-    try { chrome.tabs.create({ url }); } catch (_) {}
+    try { 
+      chrome.tabs.create({ url }); 
+    } catch (error) {
+      console.error('Failed to open feedback URL:', error);
+    }
   });
 
   runDiagBtn?.addEventListener('click', async () => {
+    // Ejecuta una serie de comprobaciones y actualiza los campos de diagnóstico
     setDiag(diagStorage, '…');
     setDiag(diagSW, '…');
     setDiag(diagKey, '…');
@@ -183,11 +270,16 @@ document.addEventListener('DOMContentLoaded', () => {
       const res = await safeSendMessage({ action: 'logs.get' });
       const text = JSON.stringify(res?.data || [], null, 2);
       await navigator.clipboard.writeText(text);
-    } catch (_) {}
+    } catch (error) {
+      console.error('Failed to copy logs to clipboard:', error);
+    }
   });
 
   clearLogsBtn?.addEventListener('click', async () => {
-    try { await safeSendMessage({ action: 'logs.clear' }); }
-    catch (_) {}
+    try { 
+      await safeSendMessage({ action: 'logs.clear' }); 
+    } catch (error) {
+      console.error('Failed to clear logs:', error);
+    }
   });
 });
