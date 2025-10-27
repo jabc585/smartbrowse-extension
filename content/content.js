@@ -487,6 +487,14 @@ class SmartBrowseContent {
 
         try {
             this.showLoading('Extracting and summarizing PDF...');
+            // Request site permission here (user gesture context) before delegating to background
+            try {
+                const u = new URL(window.location.href);
+                if (u.protocol === 'http:' || u.protocol === 'https:') {
+                    const origin = `${u.protocol}//${u.host}/*`;
+                    await new Promise((resolve) => chrome.permissions.request({ origins: [origin] }, resolve));
+                }
+            } catch (_) {}
             
             const response = await chrome.runtime.sendMessage({
                 action: 'pdf.extractAndSummarize',

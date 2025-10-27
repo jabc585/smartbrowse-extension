@@ -30,16 +30,17 @@ class SmartBrowseBackground {
     try {
       const urlObj = new URL(url);
       const origin = `${urlObj.protocol}//${urlObj.host}/*`;
-      
-      const granted = await new Promise((resolve) => 
-        chrome.permissions.request({ origins: [origin] }, resolve)
+
+      // Only check; do not request here to avoid user-gesture errors.
+      const has = await new Promise((resolve) =>
+        chrome.permissions.contains({ origins: [origin] }, resolve)
       );
-      
-      if (!granted) {
-        throw new Error(`Permission denied for ${origin}`);
-      }
-      
-      return true;
+
+      if (has) return true;
+
+      const msg = `Permission required for ${origin}. Please trigger from popup to grant site access.`;
+      this.log('error', 'permission.denied', { url, error: msg });
+      throw new Error(msg);
     } catch (error) {
       this.log('error', 'permission.denied', { url, error: error.message });
       throw error;
