@@ -23,14 +23,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const sendToActiveTab = async (message) => {
     const tabId = await getActiveTabId();
-    if (tabId) chrome.tabs.sendMessage(tabId, message);
+    if (!tabId) return;
+    return new Promise((resolve) => {
+      try {
+        chrome.tabs.sendMessage(tabId, message, (resp) => {
+          if (chrome.runtime.lastError) {
+            const el = document.getElementById('status-indicator');
+            const text = el?.querySelector?.('.status-text');
+            if (text) text.textContent = 'Unavailable on this page';
+            resolve(null);
+            return;
+          }
+          resolve(resp);
+        });
+      } catch (_) {
+        resolve(null);
+      }
+    });
   };
 
   const safeSendMessage = (msg) => new Promise((resolve) => {
     try { chrome.runtime.sendMessage(msg, resolve); } catch (_) { resolve({ success: false, error: 'Message failed' }); }
   });
 
-  const setDiag = (el, value) => { if (el) el.textContent = value; };
 
   try {
     chrome.storage.sync.get({ language: 'en', enabled: true }, (res) => {
