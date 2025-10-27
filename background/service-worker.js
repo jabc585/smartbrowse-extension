@@ -259,6 +259,7 @@ class SmartBrowseBackground {
     
     this.metrics.cacheMisses++;
 
+    let lastError = null;
     for (const version of apiVersions) {
       for (const modelId of models) {
         for (let attempt = 0; attempt < this.config.MAX_RETRIES; attempt++) {
@@ -286,6 +287,8 @@ class SmartBrowseBackground {
             this.metrics.latencies.push(response.latency || 0);
             return response;
           } catch (error) {
+            // remember last error to aid debugging (do not log apiKey)
+            lastError = error;
             const shouldRetry = await this.handleApiError(error, attempt);
             if (!shouldRetry) break;
           }
@@ -293,7 +296,17 @@ class SmartBrowseBackground {
       }
     }
 
-    throw new Error('All API attempts failed. Please check your API key and model configuration.');
+    // Log and throw a more informative error (avoid leaking apiKey)
+    try {
+      const summary = {
+        status: lastError?.status || null,
+        message: typeof lastError?.message === 'string' ? lastError.message.slice(0, 1000) : String(lastError || '')
+      };
+      this.log('error', 'api.all.failed', { model: models[0], summary });
+      throw new Error(`All API attempts failed. Last error status=${summary.status} message=${summary.message}`);
+    } catch (e) {
+      throw new Error('All API attempts failed. Please check your API key and model configuration.');
+    }
   }
 
   async executeApiRequest(version, modelId, apiKey, requestBody) {
