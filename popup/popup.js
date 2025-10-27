@@ -15,6 +15,23 @@ document.addEventListener('DOMContentLoaded', () => {
   const copyLogsBtn = document.getElementById('copy-logs');
   const clearLogsBtn = document.getElementById('clear-logs');
 
+  // Helpers
+  const getActiveTabId = async () => {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    return tab?.id;
+  };
+
+  const sendToActiveTab = async (message) => {
+    const tabId = await getActiveTabId();
+    if (tabId) chrome.tabs.sendMessage(tabId, message);
+  };
+
+  const safeSendMessage = (msg) => new Promise((resolve) => {
+    try { chrome.runtime.sendMessage(msg, resolve); } catch (_) { resolve({ success: false, error: 'Message failed' }); }
+  });
+
+  const setDiag = (el, value) => { if (el) el.textContent = value; };
+
   try {
     chrome.storage.sync.get({ language: 'en', enabled: true }, (res) => {
       if (languageSelect) languageSelect.value = res.language || 'en';
@@ -44,14 +61,10 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch (_) {}
 
       // get language from settings
-      const settings = await new Promise((resolve) => {
-        try { chrome.runtime.sendMessage({ action: 'getSettings' }, (res) => resolve(res?.data || {})); } catch (_) { resolve({}); }
-      });
-      const lang = settings?.language || 'en';
+      const settings = await safeSendMessage({ action: 'getSettings' });
+      const lang = settings?.data?.language || 'en';
 
-      const res = await new Promise((resolve) => {
-        try { chrome.runtime.sendMessage({ action: 'pdf.extractAndSummarize', payload: { url, lang } }, resolve); } catch (_) { resolve({ success: false, error: 'Message failed' }); }
-      });
+      const res = await safeSendMessage({ action: 'pdf.extractAndSummarize', payload: { url, lang } });
       if (res?.success) {
         pdfResultEl.textContent = res.data;
       } else {
@@ -88,24 +101,20 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   summarizeBtn?.addEventListener('click', async () => {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    chrome.tabs.sendMessage(tab.id, { action: 'summarizePage' });
+    await sendToActiveTab({ action: 'summarizePage' });
   });
 
   translateBtn?.addEventListener('click', async () => {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const targetLang = languageSelect?.value || 'en';
-    chrome.tabs.sendMessage(tab.id, { action: 'translatePage', targetLang });
+    await sendToActiveTab({ action: 'translatePage', targetLang });
   });
 
   simplifyBtn?.addEventListener('click', async () => {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    chrome.tabs.sendMessage(tab.id, { action: 'simplifyContent' });
+    await sendToActiveTab({ action: 'simplifyContent' });
   });
 
   proofreadBtn?.addEventListener('click', async () => {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    chrome.tabs.sendMessage(tab.id, { action: 'proofreadSelection' });
+    await sendToActiveTab({ action: 'proofreadSelection' });
   });
 
   settingsBtn?.addEventListener('click', () => {
@@ -134,19 +143,19 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     try {
-      const sw = await new Promise((resolve) => chrome.runtime.sendMessage({ action: 'ping' }, resolve));
+      const sw = await safeSendMessage({ action: 'ping' });
       if (sw?.status === 'healthy') setDiag(diagSW, `OK (${sw.version || ''})`);
       else setDiag(diagSW, 'ERROR');
     } catch (_) { setDiag(diagSW, 'ERROR'); }
 
     try {
-      const settings = await new Promise((resolve) => chrome.runtime.sendMessage({ action: 'getSettings' }, resolve));
+      const settings = await safeSendMessage({ action: 'getSettings' });
       const hasKey = !!settings?.data?.apiKey;
       setDiag(diagKey, hasKey ? 'YES' : 'NO');
     } catch (_) { setDiag(diagKey, 'ERROR'); }
 
     try {
-      const pong = await new Promise((resolve) => chrome.runtime.sendMessage({ action: 'gemini.ping' }, resolve));
+      const pong = await safeSendMessage({ action: 'gemini.ping' });
       if (pong?.success) setDiag(diagPing, `${pong.data.pong} (${pong.data.latency}ms)`);
       else setDiag(diagPing, 'ERROR');
     } catch (_) { setDiag(diagPing, 'ERROR'); }
@@ -154,16 +163,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   copyLogsBtn?.addEventListener('click', async () => {
     try {
-      const res = await new Promise((resolve) => chrome.runtime.sendMessage({ action: 'logs.get' }, resolve));
+      const res = await safeSendMessage({ action: 'logs.get' });
       const text = JSON.stringify(res?.data || [], null, 2);
       await navigator.clipboard.writeText(text);
     } catch (_) {}
   });
 
   clearLogsBtn?.addEventListener('click', async () => {
-    try { await new Promise((resolve) => chrome.runtime.sendMessage({ action: 'logs.clear' }, resolve)); }
+    try { await safeSendMessage({ action: 'logs.clear' }); }
     catch (_) {}
   });
-
-  function setDiag(el, value) { if (el) el.textContent = value; }
 });
