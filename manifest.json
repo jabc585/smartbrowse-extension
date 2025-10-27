@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "SmartBrowse AI Assistant",
+  "version": "1.0.0",
+  "description": "AI-powered browsing with summarization, translation, and content enhancement",
+  
+  "permissions": [
+    "activeTab",
+    "storage",
+    "scripting",
+    "offscreen"
+  ],
+  
+  "host_permissions": [
+    "https://generativelanguage.googleapis.com/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'self'; base-uri 'self'; connect-src 'self' https://generativelanguage.googleapis.com https://* http://*; img-src 'self' data:; style-src 'self' 'unsafe-inline'"
+  },
+  
+  "content_scripts": [{
+    "matches": ["http://*/*", "https://*/*"],
+    "css": ["content/styles.css"],
+    "js": [
+      "content/content.js",
+      "content/overlay.js"
+    ]
+  }],
+  
+  "web_accessible_resources": [{
+    "resources": [
+      "assets/*",
+      "libs/pdfjs/*"
+    ],
+    "matches": ["http://*/*", "https://*/*"]
+  }],
+  
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "SmartBrowse AI Assistant"
+  },
+  
+  "options_page": "options/options.html",
+  
+  "icons": {
+    "16": "assets/icons/icon16.png",
+    "48": "assets/icons/icon48.png",
+    "128": "assets/icons/icon128.png"
+  }
+}

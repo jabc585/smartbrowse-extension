@@ -1,0 +1,28 @@
+# Dependencies / tooling
+node_modules/
+
+# Build outputs
+build/
+dist/
+*.zip
+
+# OS generated
+.DS_Store
+Thumbs.db
+
+# Env and secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+logs/
+*.log
+
+# Editor/project files
+.vscode/
+.idea/
+*.swp
