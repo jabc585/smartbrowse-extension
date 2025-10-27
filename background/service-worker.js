@@ -358,6 +358,12 @@ class SmartBrowseBackground {
 
   async handleMessage(message, sender, sendResponse) {
     try {
+      // Short-circuit PDF summarize to offscreen flow to avoid SW worker/fake-worker constraints
+      if (message?.action === 'pdf.extractAndSummarize') {
+        const result = await this.handlePdfOffscreen(message.payload || {});
+        sendResponse({ success: true, data: result });
+        return;
+      }
       const result = await this.processMessage(message);
       sendResponse({ success: true, data: result });
     } catch (error) {

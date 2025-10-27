@@ -144,7 +144,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     try {
       const sw = await safeSendMessage({ action: 'ping' });
-      if (sw?.status === 'healthy') setDiag(diagSW, `OK (${sw.version || ''})`);
+      const status = sw?.data?.status || sw?.status;
+      const version = sw?.data?.version || sw?.version || '';
+      if (status === 'healthy') setDiag(diagSW, `OK (${version})`);
       else setDiag(diagSW, 'ERROR');
     } catch (_) { setDiag(diagSW, 'ERROR'); }
 
