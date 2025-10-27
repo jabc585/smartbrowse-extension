@@ -39,6 +39,10 @@ async function extractPdfText(arrayBuffer, { maxPages = 200, maxChars = 400000 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
+    if (message?.action === 'offscreen.ping') {
+      sendResponse({ success: true, data: { ready: true } });
+      return;
+    }
     if (message?.action !== 'offscreen.pdf.extract') return;
     const { url, requestId, limits } = message.payload || {};
     try {

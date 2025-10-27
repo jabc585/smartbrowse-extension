@@ -247,7 +247,7 @@ class SmartBrowseBackground {
   }
 
   // === Action Handlers ===
-  async handlePdfExtractAndSummarize(apiKey, model, payload) {
+  async handlePdfOffscreen(payload) {
     const { url, lang } = payload;
     
     if (!url) throw new Error('PDF URL is required');
@@ -272,12 +272,12 @@ class SmartBrowseBackground {
     }
 
     const chunks = this.chunkText(extractedText);
-    const summary = await this.summarizeChunks(apiKey, model, chunks, lang);
+    const summary = await this.summarizeChunksOffscreen(chunks, lang);
     
     return summary;
   }
 
-  async summarizeChunks(apiKey, model, chunks, language) {
+  async summarizeChunksOffscreen(chunks, language) {
     const partialSummaries = [];
 
     for (let i = 0; i < chunks.length; i++) {
@@ -286,7 +286,7 @@ class SmartBrowseBackground {
         ? `Resume en ${language} el siguiente contenido en puntos claros:\n\n${chunk}`
         : `Summarize this content into clear bullet points:\n\n${chunk}`;
 
-      const summary = await this.callGeminiAPI(model, apiKey, prompt);
+      const summary = await this.callGeminiAPIOffscreen(prompt);
       partialSummaries.push(`[Part ${i + 1}/${chunks.length}]\n${summary}`);
       
       await new Promise(resolve => setTimeout(resolve, this.config.REQUEST_DELAY));
@@ -296,8 +296,16 @@ class SmartBrowseBackground {
       ? `Combina estos resúmenes en uno coherente en ${language}:\n\n${partialSummaries.join('\n\n')}`
       : `Combine these summaries into one coherent summary:\n\n${partialSummaries.join('\n\n')}`;
 
-    const finalSummary = await this.callGeminiAPI(model, apiKey, finalPrompt);
+    const finalSummary = await this.callGeminiAPIOffscreen(finalPrompt);
     return finalSummary.text;
+  }
+
+  async callGeminiAPIOffscreen(prompt) {
+    return await new Promise((resolve) => {
+      chrome.runtime.sendMessage({ action: 'offscreen.gemini', payload: { prompt } }, (resp) => {
+        resolve(resp);
+      });
+    });
   }
 
   async fetchArrayBuffer(url) {
@@ -348,6 +356,35 @@ class SmartBrowseBackground {
     }
   }
 
+  async ensureOffscreen() {
+    const url = chrome.runtime.getURL('offscreen/pdf.html');
+    try {
+      if (chrome.offscreen?.hasDocument) {
+        const has = await chrome.offscreen.hasDocument();
+        if (!has) {
+          await chrome.offscreen.createDocument({
+            url,
+            reasons: ['BLOBS'],
+            justification: 'Parse and extract text from PDFs using PDF.js in a DOM context.'
+          });
+        }
+      } else {
+        // Fallback: attempt to create, ignore if already exists
+        await chrome.offscreen.createDocument({
+          url,
+          reasons: ['BLOBS'],
+          justification: 'Parse and extract text from PDFs using PDF.js in a DOM context.'
+        });
+      }
+    } catch (_) {}
+    // Ping to ensure listener is ready
+    try {
+      await new Promise((resolve) => {
+        chrome.runtime.sendMessage({ action: 'offscreen.ping' }, () => resolve());
+      });
+    } catch (_) {}
+  }
+
   // === Message Handling ===
   setupMessageListener() {
     chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -358,12 +395,6 @@ class SmartBrowseBackground {
 
   async handleMessage(message, sender, sendResponse) {
     try {
-      // Short-circuit PDF summarize to offscreen flow to avoid SW worker/fake-worker constraints
-      if (message?.action === 'pdf.extractAndSummarize') {
-        const result = await this.handlePdfOffscreen(message.payload || {});
-        sendResponse({ success: true, data: result });
-        return;
-      }
       const result = await this.processMessage(message);
       sendResponse({ success: true, data: result });
     } catch (error) {
@@ -392,10 +423,6 @@ class SmartBrowseBackground {
       case 'logs.clear':
         this.logs = [];
         return { cleared: true };
-
-      case 'pdf.extractAndSummarize':
-        const settings = await this.getStoredSettings();
-        return await this.handlePdfExtractAndSummarize(settings.apiKey, settings.model, payload);
 
       default:
         if (action.startsWith('gemini.')) {
