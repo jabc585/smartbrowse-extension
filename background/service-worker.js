@@ -1,446 +1,517 @@
-// SmartBrowse Background Service Worker (MV3)
-console.log('SmartBrowse service worker initialized');
-
-class BackgroundService {
+// SmartBrowse Background Service Worker - Professional Refactor
+class SmartBrowseBackground {
   constructor() {
+    this.config = {
+      MAX_PDF_PAGES: 200,
+      MAX_PDF_CHARS: 400000,
+      MAX_PDF_BYTES: 20 * 1024 * 1024,
+      CHUNK_SIZE: 9000,
+      MAX_WORDS: 10000,
+      REQUEST_DELAY: 600,
+      MAX_RETRIES: 3
+    };
+    
     this.logs = [];
     this.init();
   }
 
+  async init() {
+    try {
+      this.setupMessageListener();
+      this.setupInstallHandler();
+      this.log('info', 'service.initialized', { version: '1.0.0' });
+    } catch (error) {
+      this.log('error', 'service.init.failed', { error: error.message });
+    }
+  }
+
+  // === Permission Management ===
   async ensureHostPermission(url) {
     try {
-      const u = new URL(url);
-      const origin = `${u.protocol}//${u.host}/*`;
-      const granted = await new Promise((resolve) => chrome.permissions.request({ origins: [origin] }, resolve));
-      if (!granted) throw new Error(`Permission denied for ${origin}`);
-    } catch (e) {
-      this.log('error', 'permissions.request', { url, error: String(e) });
-      throw e;
+      const urlObj = new URL(url);
+      const origin = `${urlObj.protocol}//${urlObj.host}/*`;
+      
+      const granted = await new Promise((resolve) => 
+        chrome.permissions.request({ origins: [origin] }, resolve)
+      );
+      
+      if (!granted) {
+        throw new Error(`Permission denied for ${origin}`);
+      }
+      
+      return true;
+    } catch (error) {
+      this.log('error', 'permission.denied', { url, error: error.message });
+      throw error;
     }
   }
 
-  async fetchArrayBuffer(url) {
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`Fetch failed ${res.status}`);
-      const buf = await res.arrayBuffer();
-      return buf;
-    } catch (e) {
-      this.log('error', 'fetch.arraybuffer', { url, error: String(e) });
-      throw e;
-    }
-  }
-
+  // === PDF Processing ===
   async importPdfJs() {
-    const candidates = [
-      {
-        pdf: chrome.runtime.getURL('libs/pdfjs/pdf.mjs'),
-        worker: chrome.runtime.getURL('libs/pdfjs/pdf.worker.mjs'),
-        tag: 'libs/pdfjs'
-      },
-      {
-        pdf: chrome.runtime.getURL('node_modules/pdfjs-dist/build/pdf.mjs'),
-        worker: chrome.runtime.getURL('node_modules/pdfjs-dist/build/pdf.worker.mjs'),
-        tag: 'node_modules/pdfjs-dist'
+    try {
+      const pdfUrl = chrome.runtime.getURL('libs/pdfjs/pdf.mjs');
+      const workerUrl = chrome.runtime.getURL('libs/pdfjs/pdf.worker.mjs');
+      const pdfjsLib = await import(pdfUrl);
+      if (pdfjsLib?.GlobalWorkerOptions) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
       }
-    ];
-    let lastErr;
-    for (const c of candidates) {
-      try {
-        const pdfjsLib = await import(c.pdf);
-        if (pdfjsLib?.GlobalWorkerOptions) {
-          pdfjsLib.GlobalWorkerOptions.workerSrc = c.worker;
-        }
-        this.log('info', 'pdfjs.import', { ok: true, source: c.tag });
-        return pdfjsLib;
-      } catch (e) {
-        lastErr = e;
-        this.log('warn', 'pdfjs.import', { source: c.tag, error: String(e) });
-      }
+      this.log('info', 'pdfjs.import.success', { source: 'libs/pdfjs' });
+      return pdfjsLib;
+    } catch (error) {
+      this.log('error', 'pdfjs.import.failed', { error: error.message });
+      throw new Error(`PDF.js not found in libs/pdfjs: ${error.message}`);
     }
-    this.log('error', 'pdfjs.import', { error: String(lastErr || 'unknown') });
-    throw new Error('PDF.js not found. Ensure either libs/pdfjs/*.mjs or node_modules/pdfjs-dist/build/*.mjs exist inside the extension.');
   }
 
-  async extractPdfTextFromBuffer(pdfjsLib, arrayBuffer, limits) {
-    const maxPages = limits?.maxPages ?? 200;
-    const maxChars = limits?.maxChars ?? 400000;
-    const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
-    const pdf = await loadingTask.promise;
-    const pages = Math.min(pdf.numPages, maxPages);
-    let text = '';
-    for (let p = 1; p <= pages; p++) {
-      const page = await pdf.getPage(p);
-      const tc = await page.getTextContent();
-      const pageText = tc.items.map((it) => (it.str || '')).join(' ').replace(/\s+/g, ' ').trim();
-      text += `\n\n[Page ${p}]\n${pageText}`;
-      if (text.length > maxChars) break;
+  async extractPdfText(pdfjsLib, arrayBuffer, limits = {}) {
+    const maxPages = limits.maxPages || this.config.MAX_PDF_PAGES;
+    const maxChars = limits.maxChars || this.config.MAX_PDF_CHARS;
+
+    try {
+      const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
+      const pdfDocument = await loadingTask.promise;
+      const totalPages = Math.min(pdfDocument.numPages, maxPages);
+      
+      let extractedText = '';
+      
+      for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+        const page = await pdfDocument.getPage(pageNum);
+        const textContent = await page.getTextContent();
+        
+        const pageText = textContent.items
+          .map(item => item.str || '')
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        
+        extractedText += `\n\n[Page ${pageNum}]\n${pageText}`;
+        
+        if (extractedText.length > maxChars) break;
+      }
+
+      this.log('info', 'pdf.extraction.complete', {
+        pagesExtracted: totalPages,
+        totalChars: extractedText.length
+      });
+
+      return extractedText.slice(0, maxChars);
+    } catch (error) {
+      this.log('error', 'pdf.extraction.failed', { error: error.message });
+      throw error;
     }
-    this.log('info', 'pdf.extract.pages', { pagesExtracted: pages, totalChars: text.length });
-    return text.slice(0, maxChars);
   }
 
-  chunkText(text, size = 9000) {
+  // === Text Processing Utilities ===
+  chunkText(text, chunkSize = this.config.CHUNK_SIZE) {
     const chunks = [];
-    let i = 0;
-    while (i < text.length) {
-      chunks.push(text.slice(i, i + size));
-      i += size;
+    for (let i = 0; i < text.length; i += chunkSize) {
+      chunks.push(text.slice(i, i + chunkSize));
     }
     return chunks;
   }
 
   countWords(text) {
-    if (!text) return 0;
-    return text.trim().split(/\s+/).filter(Boolean).length;
+    if (!text || typeof text !== 'string') return 0;
+    return text.trim().split(/\s+/).filter(word => word.length > 0).length;
   }
 
-  limitWords(text, maxWords) {
+  limitWords(text, maxWords = this.config.MAX_WORDS) {
     const words = text.trim().split(/\s+/);
-    if (words.length <= maxWords) return text;
-    return words.slice(0, maxWords).join(' ');
+    return words.length <= maxWords ? text : words.slice(0, maxWords).join(' ');
   }
 
-  async summarizeChunks(apiKey, model, chunks, lang) {
-    const partials = [];
-    for (let idx = 0; idx < chunks.length; idx++) {
-      const part = chunks[idx];
-      const prompt = (lang && lang !== 'en')
-        ? `Resume en ${lang} el siguiente contenido en puntos claros. Devuelve solo el resumen.\n\n${part}`
-        : `Summarize the following content into clear bullet points. Return summary only.\n\n${part}`;
-      let attempts = 0;
-      while (true) {
-        try {
-          const sum = await this.callGeminiAPI(model, apiKey, prompt);
-          partials.push(`Chunk ${idx + 1}/${chunks.length}:\n${sum}`);
-          // pacing para no golpear el RPM
-          await new Promise(r => setTimeout(r, 600));
-          break;
-        } catch (e) {
-          attempts++;
-          const msg = String(e || '');
-          if (attempts >= 4) throw e;
-          if (msg.includes('429')) {
-            // intentar extraer RetryInfo segundos del mensaje
-            let waitMs = 2000;
-            try {
-              const m = msg.match(/retry\s*in\s*([0-9]+)\.?[0-9]*s/i) || msg.match(/RetryInfo[^]*?"(\d+)s"/i);
-              if (m && m[1]) waitMs = Math.max(1000, parseInt(m[1], 10) * 1000);
-            } catch(_) {}
-            await new Promise(r => setTimeout(r, waitMs));
-            continue;
+  // === Gemini AI Service ===
+  async callGeminiAPI(model, apiKey, prompt, options = {}) {
+    const models = this.getModelCandidates(model);
+    const apiVersions = ['v1beta', 'v1'];
+    
+    const requestBody = {
+      contents: [{
+        parts: [{ text: prompt }]
+      }],
+      generationConfig: {
+        temperature: options.temperature || 0.7,
+        topK: 40,
+        topP: 0.95,
+        maxOutputTokens: options.maxTokens || 2048,
+      }
+    };
+
+    for (const version of apiVersions) {
+      for (const modelId of models) {
+        for (let attempt = 0; attempt < this.config.MAX_RETRIES; attempt++) {
+          try {
+            const response = await this.executeApiRequest(version, modelId, apiKey, requestBody);
+            return response;
+          } catch (error) {
+            const shouldRetry = await this.handleApiError(error, attempt);
+            if (!shouldRetry) break;
           }
-          // backoff genérico
-          await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempts-1)));
         }
       }
     }
-    const metaPrompt = (lang && lang !== 'en')
-      ? `A partir de los resúmenes parciales siguientes, genera un único resumen coherente en ${lang}, con puntos clave y conclusiones. Devuelve solo el resumen.\n\n${partials.join('\n\n')}`
-      : `From the following partial summaries, produce one coherent overall summary in English with key points and conclusions. Return summary only.\n\n${partials.join('\n\n')}`;
-    return await this.callGeminiAPI(model, apiKey, metaPrompt);
+
+    throw new Error('All API attempts failed. Please check your API key and model configuration.');
   }
 
+  async executeApiRequest(version, modelId, apiKey, requestBody) {
+    const url = `https://generativelanguage.googleapis.com/${version}/models/${modelId}:generateContent?key=${apiKey}`;
+    const startTime = Date.now();
+    
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(requestBody)
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw { status: response.status, message: errorText };
+    }
+
+    const data = await response.json();
+    
+    if (!data.candidates?.[0]?.content?.parts?.[0]?.text) {
+      throw new Error('No response generated from AI');
+    }
+
+    const result = {
+      text: data.candidates[0].content.parts[0].text.trim(),
+      latency: Date.now() - startTime
+    };
+
+    this.log('info', 'api.request.success', {
+      model: modelId,
+      version,
+      latency: result.latency
+    });
+
+    return result;
+  }
+
+  async handleApiError(error, attempt) {
+    if (error.status === 404) return false; // Don't retry 404
+    
+    if (error.status === 429) {
+      const waitTime = this.calculateRetryDelay(error, attempt);
+      await new Promise(resolve => setTimeout(resolve, waitTime));
+      return true;
+    }
+    
+    if (attempt < this.config.MAX_RETRIES - 1) {
+      await new Promise(resolve => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
+      return true;
+    }
+    
+    return false;
+  }
+
+  calculateRetryDelay(error, attempt) {
+    try {
+      const errorData = JSON.parse(error.message);
+      const retryInfo = errorData?.error?.details?.find(d => 
+        d['@type']?.includes('RetryInfo')
+      );
+      
+      if (retryInfo?.retryDelay) {
+        const seconds = parseInt(retryInfo.retryDelay);
+        return Math.max(1000, seconds * 1000);
+      }
+    } catch (_) {
+      // Fall through to default delay
+    }
+    
+    return 2000 * (attempt + 1);
+  }
+
+  getModelCandidates(model) {
+    const normalized = this.normalizeModel(model);
+    return [normalized, normalized === 'gemini-2.0-flash-exp' ? 'gemini-2.5-flash' : 'gemini-2.0-flash-exp'];
+  }
+
+  normalizeModel(model) {
+    if (!model) return 'gemini-2.0-flash-exp';
+    const cleanModel = model.trim().toLowerCase();
+    
+    if (cleanModel.includes('2.5')) return 'gemini-2.5-flash';
+    if (cleanModel.includes('2.0')) return 'gemini-2.0-flash-exp';
+    
+    return 'gemini-2.0-flash-exp';
+  }
+
+  // === Action Handlers ===
   async handlePdfExtractAndSummarize(apiKey, model, payload) {
-    const url = payload?.url;
-    const lang = payload?.lang;
-    if (!url) throw new Error('Missing PDF URL');
+    const { url, lang } = payload;
+    
+    if (!url) throw new Error('PDF URL is required');
+    
     await this.ensureHostPermission(url);
+    
     const pdfjsLib = await this.importPdfJs();
-    const buf = await this.fetchArrayBuffer(url);
-    let text = await this.extractPdfTextFromBuffer(pdfjsLib, buf, { maxPages: 200, maxChars: 400000 });
-    if (!text || text.trim().length < 100) {
-      this.log('error', 'pdf.extract.empty', { url });
-      throw new Error('No readable text found in the PDF (it may be scanned images).');
+    const arrayBuffer = await this.fetchArrayBuffer(url);
+    let extractedText = await this.extractPdfText(pdfjsLib, arrayBuffer);
+
+    if (!extractedText || extractedText.trim().length < 100) {
+      throw new Error('No readable text found in PDF (may be scanned images)');
     }
-    const originalWords = this.countWords(text);
-    const MAX_WORDS = 10000;
-    if (originalWords > MAX_WORDS) {
-      text = this.limitWords(text, MAX_WORDS);
-      this.log('info', 'pdf.words.truncated', { originalWords, usedWords: MAX_WORDS });
-    } else {
-      this.log('info', 'pdf.words.ok', { words: originalWords });
+
+    const originalWordCount = this.countWords(extractedText);
+    if (originalWordCount > this.config.MAX_WORDS) {
+      extractedText = this.limitWords(extractedText);
+      this.log('info', 'pdf.text.truncated', {
+        originalWords: originalWordCount,
+        finalWords: this.config.MAX_WORDS
+      });
     }
-    const chunks = this.chunkText(text, 9000);
+
+    const chunks = this.chunkText(extractedText);
     const summary = await this.summarizeChunks(apiKey, model, chunks, lang);
+    
     return summary;
   }
 
-  init() {
-    this.setupMessageListener();
-    this.setupInstallHandler();
+  async summarizeChunks(apiKey, model, chunks, language) {
+    const partialSummaries = [];
+
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      const prompt = language && language !== 'en'
+        ? `Resume en ${language} el siguiente contenido en puntos claros:\n\n${chunk}`
+        : `Summarize this content into clear bullet points:\n\n${chunk}`;
+
+      const summary = await this.callGeminiAPI(model, apiKey, prompt);
+      partialSummaries.push(`[Part ${i + 1}/${chunks.length}]\n${summary}`);
+      
+      await new Promise(resolve => setTimeout(resolve, this.config.REQUEST_DELAY));
+    }
+
+    const finalPrompt = language && language !== 'en'
+      ? `Combina estos resúmenes en uno coherente en ${language}:\n\n${partialSummaries.join('\n\n')}`
+      : `Combine these summaries into one coherent summary:\n\n${partialSummaries.join('\n\n')}`;
+
+    const finalSummary = await this.callGeminiAPI(model, apiKey, finalPrompt);
+    return finalSummary.text;
   }
 
-  setupInstallHandler() {
-    chrome.runtime.onInstalled.addListener(() => {
-      console.log('SmartBrowse installed successfully');
-      this.initializeDefaultSettings();
-    });
+  async fetchArrayBuffer(url) {
+    try {
+      const urlObj = new URL(url);
+      const allowedProtocols = new Set(['http:', 'https:']);
+      if (!allowedProtocols.has(urlObj.protocol)) {
+        throw new Error(`Blocked URL protocol: ${urlObj.protocol}`);
+      }
+
+      // Try HEAD first to validate content-type and size without downloading the body
+      let contentType = '';
+      let contentLength = 0;
+      try {
+        const headResp = await fetch(url, { method: 'HEAD' });
+        if (headResp.ok) {
+          contentType = headResp.headers.get('content-type') || '';
+          contentLength = parseInt(headResp.headers.get('content-length') || '0', 10) || 0;
+          if (contentLength && contentLength > this.config.MAX_PDF_BYTES) {
+            throw new Error(`PDF too large: ${contentLength} bytes`);
+          }
+          if (contentType && !/^application\/pdf(?:;|$)/i.test(contentType)) {
+            throw new Error(`Unexpected content-type: ${contentType}`);
+          }
+        }
+      } catch (_) {
+        // Some servers may not allow HEAD; continue with GET and validate afterwards
+      }
+
+      const response = await fetch(url, { method: 'GET' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+      // Validate headers from GET if HEAD was not conclusive
+      const getType = response.headers.get('content-type') || contentType;
+      const getLen = parseInt(response.headers.get('content-length') || `${contentLength}`, 10) || 0;
+      if (getLen && getLen > this.config.MAX_PDF_BYTES) {
+        throw new Error(`PDF too large: ${getLen} bytes`);
+      }
+      if (getType && !/^application\/pdf(?:;|$)/i.test(getType)) {
+        throw new Error(`Unexpected content-type: ${getType}`);
+      }
+
+      return await response.arrayBuffer();
+    } catch (error) {
+      this.log('error', 'fetch.failed', { url, error: error.message });
+      throw error;
+    }
   }
 
-  async initializeDefaultSettings() {
-    const defaults = {
-      enabled: true,
-      apiKey: '',
-      model: 'gemini-2.0-flash-exp',
-      language: 'en',
-      autoSummary: false
-    };
-    
-    await chrome.storage.sync.set(defaults);
-  }
-
+  // === Message Handling ===
   setupMessageListener() {
     chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       this.handleMessage(message, sender, sendResponse);
-      return true; // Indica que la respuesta será asíncrona
+      return true;
     });
   }
 
   async handleMessage(message, sender, sendResponse) {
     try {
-      // Health check
-      if (message?.action === 'ping') {
-        sendResponse({ status: 'healthy', version: '1.0.0' });
-        return;
-      }
-
-      // Procesar acciones de Gemini AI
-      if (message?.action?.startsWith('gemini.')) {
-        const result = await this.handleGeminiAction(message.action, message.payload);
-        sendResponse({ success: true, data: result });
-        return;
-      }
-
-      // Flujo de PDFs desde popup
-      if (message?.action === 'pdf.extractAndSummarize') {
-        const result = await this.handleGeminiAction('pdf.extractAndSummarize', message.payload);
-        sendResponse({ success: true, data: result });
-        return;
-      }
-
-      // Configuración
-      if (message?.action === 'getSettings') {
-        const settings = await this.getSettings();
-        sendResponse({ success: true, data: settings });
-        return;
-      }
-
-      if (message?.action === 'logs.get') {
-        sendResponse({ success: true, data: this.logs });
-        return;
-      }
-      if (message?.action === 'logs.clear') {
-        this.logs = [];
-        sendResponse({ success: true });
-        return;
-      }
-      sendResponse({ success: false, error: 'Unknown action' });
+      const result = await this.processMessage(message);
+      sendResponse({ success: true, data: result });
     } catch (error) {
-      console.error('Background message error:', error);
-      this.log('error', 'handleMessage', { error: String(error) });
-      sendResponse({ 
-        success: false, 
-        error: error.message || 'Unknown error occurred' 
+      this.log('error', 'message.handler.failed', {
+        action: message.action,
+        error: error.message
       });
+      sendResponse({ success: false, error: error.message });
     }
   }
 
-  async getSettings() {
-    return new Promise((resolve) => {
-      chrome.storage.sync.get({
-        enabled: true,
-        apiKey: '',
-        model: 'gemini-2.0-flash-exp',
-        language: 'en',
-        autoSummary: false
-      }, resolve);
-    });
+  async processMessage(message) {
+    const { action, payload } = message;
+
+    switch (action) {
+      case 'ping':
+        return { status: 'healthy', version: '1.0.0' };
+
+      case 'getSettings':
+        return await this.getStoredSettings();
+
+      case 'logs.get':
+        return this.logs;
+
+      case 'logs.clear':
+        this.logs = [];
+        return { cleared: true };
+
+      case 'pdf.extractAndSummarize':
+        const settings = await this.getStoredSettings();
+        return await this.handlePdfExtractAndSummarize(settings.apiKey, settings.model, payload);
+
+      default:
+        if (action.startsWith('gemini.')) {
+          const settings = await this.getStoredSettings();
+          return await this.handleGeminiAction(action, settings, payload);
+        }
+        
+        throw new Error(`Unknown action: ${action}`);
+    }
   }
 
-  async handleGeminiAction(action, payload) {
-    const { apiKey, model } = await this.getSettings();
-    
-    if (!apiKey) {
-      throw new Error('Please configure your Gemini API Key in extension options');
+  async handleGeminiAction(action, settings, payload) {
+    if (!settings.apiKey) {
+      throw new Error('Please configure your Gemini API key in extension settings');
     }
 
-    const actions = {
-      'gemini.summarize': () => this.handleSummarize(apiKey, model, payload),
-      'gemini.translate': () => this.handleTranslate(apiKey, model, payload),
-      'gemini.simplify': () => this.handleSimplify(apiKey, model, payload),
-      'gemini.proofread': () => this.handleProofread(apiKey, model, payload),
-      'gemini.ping': () => this.handlePing(apiKey, model),
-      'pdf.extractAndSummarize': () => this.handlePdfExtractAndSummarize(apiKey, model, payload)
+    const actionMap = {
+      'gemini.summarize': () => this.handleSummarize(settings, payload),
+      'gemini.translate': () => this.handleTranslate(settings, payload),
+      'gemini.simplify': () => this.handleSimplify(settings, payload),
+      'gemini.proofread': () => this.handleProofread(settings, payload),
+      'gemini.ping': () => this.handleApiPing(settings)
     };
 
-    const handler = actions[action];
-    if (!handler) {
-      throw new Error(`Unsupported action: ${action}`);
-    }
+    const handler = actionMap[action];
+    if (!handler) throw new Error(`Unsupported action: ${action}`);
 
     return await handler();
   }
 
-  async handleSummarize(apiKey, model, payload) {
-    let text = payload.text || '';
-    if (text.length > 16000) {
-      text = text.substring(0, 16000) + '...';
-    }
-
-    const prompt = `Please provide a clear and concise summary of the following content. Focus on main points and key insights. Return only the summary text.
-
-Content:
-${text}`;
-
-    return await this.callGeminiAPI(model, apiKey, prompt);
-  }
-
-  async handleTranslate(apiKey, model, payload) {
-    const { text, targetLang = 'en' } = payload;
-    const prompt = `Translate the following text to ${targetLang}. Maintain the original meaning, tone, and formatting. Return only the translation.
-
-Text:
-${text}`;
-
-    return await this.callGeminiAPI(model, apiKey, prompt);
-  }
-
-  async handleSimplify(apiKey, model, payload) {
+  async handleSummarize(settings, payload) {
     const { text } = payload;
-    const prompt = `Simplify the following text to make it more accessible while maintaining accuracy and key information. Use clear, straightforward language.
-
-Text:
-${text}`;
-
-    return await this.callGeminiAPI(model, apiKey, prompt);
-  }
-
-  async handleProofread(apiKey, model, payload) {
-    const { text } = payload;
-    const prompt = `Proofread and correct the following text. Fix spelling, grammar, punctuation, and improve clarity while preserving the original meaning and style.
-
-Text:
-${text}`;
-
-    return await this.callGeminiAPI(model, apiKey, prompt);
-  }
-
-  normalizeModel(model) {
-    const fallback = 'gemini-2.0-flash-exp';
-    if (!model) return fallback;
-    const m = model.trim();
-    // Keep exact for 2.x user-requested models
-    if (/^gemini-2\.0-flash-exp$/i.test(m)) return 'gemini-2.0-flash-exp';
-    if (/^gemini-2\.5-flash$/i.test(m)) return 'gemini-2.5-flash';
-    return fallback;
-  }
-
-  getModelCandidates(model) {
-    const norm = this.normalizeModel(model);
-    // Strictly the two requested models, priority first user selection
-    const ordered = [norm, norm === 'gemini-2.0-flash-exp' ? 'gemini-2.5-flash' : 'gemini-2.0-flash-exp'];
-    return Array.from(new Set(ordered));
-  }
-
-  async callGeminiAPI(model, apiKey, prompt) {
-    const models = this.getModelCandidates(model);
-    // Try both API versions; some 2.x models may be on v1beta only
-    const apiVersions = ['v1beta', 'v1'];
+    const truncatedText = text.length > 16000 ? text.substring(0, 16000) + '...' : text;
     
-    const requestBody = {
-      contents: [{
-        parts: [{
-          text: prompt
-        }]
-      }],
-      generationConfig: {
-        temperature: 0.7,
-        topK: 40,
-        topP: 0.95,
-        maxOutputTokens: 2048,
-      }
+    const prompt = `Provide a clear, concise summary focusing on main points:\n\n${truncatedText}`;
+    const result = await this.callGeminiAPI(settings.model, settings.apiKey, prompt);
+    return result.text;
+  }
+
+  async handleTranslate(settings, payload) {
+    const { text, targetLang = 'en' } = payload;
+    const prompt = `Translate to ${targetLang}, maintaining meaning and tone:\n\n${text}`;
+    const result = await this.callGeminiAPI(settings.model, settings.apiKey, prompt);
+    return result.text;
+  }
+
+  async handleSimplify(settings, payload) {
+    const { text } = payload;
+    const prompt = `Simplify this text for better accessibility:\n\n${text}`;
+    const result = await this.callGeminiAPI(settings.model, settings.apiKey, prompt);
+    return result.text;
+  }
+
+  async handleProofread(settings, payload) {
+    const { text } = payload;
+    const prompt = `Proofread and correct this text:\n\n${text}`;
+    const result = await this.callGeminiAPI(settings.model, settings.apiKey, prompt);
+    return result.text;
+  }
+
+  async handleApiPing(settings) {
+    const result = await this.callGeminiAPI(settings.model, settings.apiKey, 'Respond with "PONG"');
+    return { pong: result.text.slice(0, 8), latency: result.latency };
+  }
+
+  // === Storage & Configuration ===
+  async getStoredSettings() {
+    // Read non-sensitive prefs from sync, sensitive apiKey from local with sync fallback
+    const syncDefaults = {
+      enabled: true,
+      model: 'gemini-2.0-flash-exp',
+      language: 'en',
+      autoSummary: false
     };
-
-    const maxRetries = 3;
-    let lastError;
-
-    for (const version of apiVersions) {
-      for (const modelId of models) {
-        const url = `https://generativelanguage.googleapis.com/${version}/models/${modelId}:generateContent?key=${apiKey}`;
-        for (let attempt = 0; attempt < maxRetries; attempt++) {
-          try {
-            const start = Date.now();
-            const response = await fetch(url, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(requestBody)
-            });
-            if (!response.ok) {
-              const errorText = await response.text();
-              this.log('error', 'gemini.api', { version, modelId, status: response.status, attempt, errorText });
-              // 404: probar siguiente modelo/versión
-              if (response.status === 404) break;
-              // 429: respeta RetryInfo si está presente, luego reintenta
-              if (response.status === 429) {
-                let waitMs = 2000;
-                try {
-                  const errObj = JSON.parse(errorText);
-                  const details = errObj?.error?.details || [];
-                  const retry = details.find(d => d['@type'] && String(d['@type']).includes('RetryInfo'));
-                  if (retry?.retryDelay) {
-                    const m = String(retry.retryDelay).match(/(\d+)s/);
-                    if (m) waitMs = Math.max(1000, parseInt(m[1], 10) * 1000);
-                  }
-                } catch (_) {}
-                await new Promise(r => setTimeout(r, waitMs));
-                // Continúa el bucle de reintentos sobre el mismo modelo/versión
-                continue;
-              }
-              throw new Error(`API Error ${response.status}: ${errorText}`);
-            }
-            const data = await response.json();
-            if (!data.candidates || !data.candidates[0]) throw new Error('No response generated from AI');
-            const text = data.candidates[0]?.content?.parts?.[0]?.text;
-            const latency = Date.now() - start;
-            this.log('info', 'gemini.api', { ok: true, version, modelId, attempt, latency });
-            if (!text || text.trim().length === 0) throw new Error('Empty response from AI');
-            return text.trim();
-          } catch (error) {
-            lastError = error;
-            this.log('warn', 'gemini.api', { version, modelId, attempt, error: String(error) });
-            if (attempt < maxRetries - 1 && (String(error).includes('500') || String(error).includes('Network'))) {
-              await new Promise(resolve => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
-              continue;
-            }
-            break;
-          }
-        }
-      }
+    const syncValues = await new Promise((resolve) => {
+      try { chrome.storage.sync.get(syncDefaults, resolve); } catch (_) { resolve(syncDefaults); }
+    });
+    const localValues = await new Promise((resolve) => {
+      try { chrome.storage.local.get({ apiKey: '' }, resolve); } catch (_) { resolve({ apiKey: '' }); }
+    });
+    // Backward compatibility: if no local apiKey, peek sync apiKey once
+    let apiKey = localValues.apiKey || '';
+    if (!apiKey) {
+      try {
+        const syncKey = await new Promise((resolve) => chrome.storage.sync.get({ apiKey: '' }, resolve));
+        apiKey = syncKey.apiKey || '';
+      } catch (_) {}
     }
-
-    const hint = 'All model attempts failed (v1beta,v1). Try models: gemini-2.0-flash-exp or gemini-2.5-flash in Options, and ensure Generative Language API is enabled for your key.';
-    throw lastError || new Error('Failed to get response from Gemini API. ' + hint);
+    return { ...syncValues, apiKey };
   }
 
-  async handlePing(apiKey, model) {
-    const start = Date.now();
-    try {
-      const text = await this.callGeminiAPI(model, apiKey, 'Respond with exactly the word PONG.');
-      const latency = Date.now() - start;
-      return { pong: text.trim().slice(0, 8), latency };
-    } catch (e) {
-      const latency = Date.now() - start;
-      throw new Error(`Ping failed in ${latency}ms: ${e.message || e}`);
-    }
+  setupInstallHandler() {
+    chrome.runtime.onInstalled.addListener(() => {
+      this.initializeDefaultSettings();
+      this.log('info', 'extension.installed');
+    });
   }
 
-  log(level, event, data) {
-    const entry = { ts: new Date().toISOString(), level, event, data };
+  async initializeDefaultSettings() {
+    const syncDefaults = {
+      enabled: true,
+      model: 'gemini-2.0-flash-exp',
+      language: 'en',
+      autoSummary: false
+    };
+    try { await chrome.storage.sync.set(syncDefaults); } catch (_) {}
+    try { await chrome.storage.local.set({ apiKey: '' }); } catch (_) {}
+  }
+
+  // === Logging System ===
+  log(level, event, data = {}) {
+    const entry = {
+      timestamp: new Date().toISOString(),
+      level,
+      event,
+      data
+    };
+    
     this.logs.push(entry);
-    if (this.logs.length > 200) this.logs.shift();
+    
+    // Keep log size manageable
+    if (this.logs.length > 200) {
+      this.logs = this.logs.slice(-150);
+    }
+
+    // Console logging in development
+    if (level === 'error') {
+      console.error(`[SmartBrowse] ${event}:`, data);
+    }
   }
 }
 
-// Inicializar el servicio
-new BackgroundService();
+// Initialize service
+new SmartBrowseBackground();

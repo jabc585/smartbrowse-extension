@@ -1,596 +1,682 @@
 /**
- * SmartBrowse Content Script
- * Proporciona funcionalidades de IA en páginas web
+ * SmartBrowse Content Script - Professional Refactor
+ * Enhanced with better architecture, error handling, and performance
  */
 class SmartBrowseContent {
-  constructor() {
-    this.isEnabled = true;
-    this.settings = {};
-    this.lastSelection = '';
-    this.init();
-  }
-
-  async maybeSuggestAutoSummary() {
-    if (!this.settings?.autoSummary) return;
-    const content = this.extractPageContent();
-    if (!content || content.length < 3000) return;
-    if (this._autoSuggestShown) return;
-    this._autoSuggestShown = true;
-
-    const rect = this.floatingBtn.getBoundingClientRect();
-    const tip = document.createElement('div');
-    tip.className = 'smartbrowse-suggestion';
-    tip.setAttribute('role', 'dialog');
-    tip.setAttribute('aria-modal', 'false');
-    tip.innerHTML = `
-      <div class="suggestion-content">
-        <div class="suggestion-text">Long article detected. Summarize now?</div>
-        <div class="suggestion-actions">
-          <button class="suggestion-ok" aria-label="Summarize now">Summarize</button>
-          <button class="suggestion-dismiss" aria-label="Dismiss">Dismiss</button>
-        </div>
-      </div>
-    `;
-    tip.style.top = `${rect.bottom + 8}px`;
-    tip.style.right = `${window.innerWidth - rect.right}px`;
-    document.body.appendChild(tip);
-
-    tip.querySelector('.suggestion-ok').addEventListener('click', async (e) => {
-      e.stopPropagation();
-      tip.remove();
-      await this.summarizeContent(content);
-    });
-    tip.querySelector('.suggestion-dismiss').addEventListener('click', (e) => {
-      e.stopPropagation();
-      tip.remove();
-    });
-
-    document.addEventListener('click', function onDocClick() {
-      tip.remove();
-      document.removeEventListener('click', onDocClick, true);
-    }, true);
-  }
-
-  async init() {
-    await this.loadSettings();
-    this.injectUI();
-    this.setupEventListeners();
-    this.setupMessageListener();
-    try { this.maybeSuggestAutoSummary(); } catch (_) {}
-    this.setupNavigationObserver();
-  }
-
-  async loadSettings() {
-    return new Promise((resolve) => {
-      chrome.storage.sync.get({
-        enabled: true,
-        language: 'en',
-        autoSummary: false
-      }, (settings) => {
-        this.settings = settings;
-        this.isEnabled = settings.enabled;
-        resolve();
-      });
-    });
-  }
-
-  injectUI() {
-    // Solo inyectar si está habilitado
-    if (!this.isEnabled) return;
-
-    this.injectFloatingButton();
-    this.injectStyles();
-  }
-
-  injectFloatingButton() {
-    // Crear botón flotante minimalista
-    this.floatingBtn = document.createElement('div');
-    this.floatingBtn.className = 'smartbrowse-floating-btn';
-    this.floatingBtn.innerHTML = '🤖';
-    this.floatingBtn.title = 'SmartBrowse AI Assistant';
-    this.floatingBtn.setAttribute('role', 'button');
-    this.floatingBtn.setAttribute('aria-label', 'Open SmartBrowse tools');
-    this.floatingBtn.setAttribute('tabindex', '0');
-    
-    document.body.appendChild(this.floatingBtn);
-    this.floatingBtn.style.display = 'none';
-
-    // Event listeners para el botón flotante
-    this.floatingBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.toggleToolbar();
-    });
-
-    this.floatingBtn.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        this.toggleToolbar();
-      }
-    });
-
-    // Ocultar toolbar al hacer clic fuera
-    document.addEventListener('click', () => {
-      this.hideToolbar();
-    });
-
-    // Mostrar al seleccionar texto
-    document.addEventListener('selectionchange', () => {
-      const text = this.getSelectedText();
-      if (text && text.length > 0) this.showFloatingTemporarily();
-    });
-
-    // Hotspot en esquina superior derecha
-    document.addEventListener('mousemove', (e) => {
-      const margin = 32;
-      if (e.clientX > window.innerWidth - margin && e.clientY < margin * 2) {
-        this.showFloatingTemporarily();
-      }
-    });
-  }
-
-  injectStyles() {
-    // Los estilos se inyectan desde styles.css
-  }
-
-  toggleToolbar() {
-    const existingToolbar = document.querySelector('.smartbrowse-toolbar');
-    
-    if (existingToolbar) {
-      existingToolbar.remove();
-    } else {
-      this.showToolbar();
-    }
-    this.showFloatingTemporarily();
-  }
-
-  showToolbar() {
-    const toolbar = document.createElement('div');
-    toolbar.className = 'smartbrowse-toolbar';
-    toolbar.setAttribute('role', 'region');
-    toolbar.setAttribute('aria-label', 'SmartBrowse toolbar');
-    const isPdf = /\.pdf($|\?)/i.test(location.href);
-    toolbar.innerHTML = `
-      <div class="smartbrowse-toolbar-content">
-        <div class="toolbar-header">
-          <span>SmartBrowse</span>
-          <button class="close-btn" aria-label="Close toolbar">×</button>
-        </div>
-        <div class="toolbar-actions">
-          <button class="action-btn" data-action="summarize" aria-label="Summarize">
-            <span>📄</span>
-            Summarize
-          </button>
-          <button class="action-btn" data-action="translate" aria-label="Translate">
-            <span>🌐</span>
-            Translate
-          </button>
-          <button class="action-btn" data-action="simplify" aria-label="Simplify">
-            <span>✨</span>
-            Simplify
-          </button>
-          <button class="action-btn" data-action="proofread" aria-label="Proofread">
-            <span>🔍</span>
-            Proofread
-          </button>
-          ${isPdf ? `
-          <button class="action-btn" data-action="pdf-full" aria-label="Summarize full PDF">
-            <span>🧩</span>
-            Summarize full PDF (beta)
-          </button>` : ''}
-        </div>
-      </div>
-    `;
-
-    // Posicionar cerca del botón flotante
-    const rect = this.floatingBtn.getBoundingClientRect();
-    toolbar.style.top = `${rect.bottom + 5}px`;
-    toolbar.style.right = `${window.innerWidth - rect.right}px`;
-
-    document.body.appendChild(toolbar);
-
-    // Event listeners
-    toolbar.querySelector('.close-btn').addEventListener('click', (e) => {
-      e.stopPropagation();
-      toolbar.remove();
-    });
-
-    toolbar.querySelectorAll('.action-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.handleToolbarAction(btn.dataset.action);
-      });
-    });
-
-    // Prevenir que los clics en el toolbar lo cierren
-    toolbar.addEventListener('click', (e) => {
-      e.stopPropagation();
-    });
-  }
-
-  hideToolbar() {
-    const toolbar = document.querySelector('.smartbrowse-toolbar');
-    if (toolbar) {
-      toolbar.remove();
-    }
-  }
-
-  showFloatingTemporarily() {
-    this.floatingBtn.style.display = 'flex';
-    clearTimeout(this._hideBtnT);
-    this._hideBtnT = setTimeout(() => {
-      const open = document.querySelector('.smartbrowse-toolbar');
-      if (!open) this.floatingBtn.style.display = 'none';
-    }, 3000);
-  }
-
-  handleToolbarAction(action) {
-    const selectedText = this.getSelectedText();
-    const pageContent = this.extractPageContent();
-    const isPdf = /\.pdf($|\?)/i.test(location.href);
-
-    switch (action) {
-      case 'summarize':
-        if (isPdf && !selectedText) {
-          this.summarizeFullPdf();
-        } else if (selectedText || pageContent) {
-          this.summarizeContent(selectedText || pageContent);
-        } else {
-          this.showNotification('No content found. Select text or use PDF summarization.', 'warning');
-        }
-        break;
-      case 'translate':
-        if (isPdf && !selectedText) {
-          this.summarizeFullPdf();
-        } else if (selectedText || pageContent) {
-          this.translateContent(selectedText || pageContent);
-        } else {
-          this.showNotification('No content found to translate. Select some text.', 'warning');
-        }
-        break;
-      case 'simplify':
-        if (isPdf && !selectedText) {
-          this.summarizeFullPdf();
-        } else if (selectedText || pageContent) {
-          this.simplifyContent(selectedText || pageContent);
-        } else {
-          this.showNotification('No content found to simplify. Select some text.', 'warning');
-        }
-        break;
-      case 'proofread':
-        if (isPdf && !selectedText) {
-          this.summarizeFullPdf();
-        } else if (selectedText || pageContent) {
-          this.proofreadContent(selectedText || pageContent);
-        } else {
-          this.showNotification('No content found to proofread. Select some text.', 'warning');
-        }
-        break;
-      case 'pdf-full':
-        this.summarizeFullPdf();
-        break;
+    constructor() {
+        this.config = {
+            MAX_CONTENT_LENGTH: 15000,
+            AUTO_SUGGEST_THRESHOLD: 3000,
+            FLOATING_BTN_TIMEOUT: 3000,
+            HOTSPOT_MARGIN: 32
+        };
+        
+        this.state = {
+            isEnabled: true,
+            settings: {},
+            lastSelection: '',
+            isProcessing: false,
+            floatingBtnVisible: false
+        };
+        
+        this.elements = {};
+        this.init();
     }
 
-    this.hideToolbar();
-  }
-
-  setupEventListeners() {
-    // Capturar selección de texto
-    document.addEventListener('selectionchange', () => {
-      this.lastSelection = this.getSelectedText();
-    });
-
-    // Atajos de teclado
-    document.addEventListener('keydown', (e) => {
-      if (e.ctrlKey && e.shiftKey && e.key === 'S') {
-        e.preventDefault();
-        this.summarizeContent(this.extractPageContent());
-      }
-    });
-  }
-
-  setupMessageListener() {
-    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-      this.handleBackgroundMessage(message, sendResponse);
-      return true; // Respuesta asíncrona
-    });
-  }
-
-  async handleBackgroundMessage(message, sendResponse) {
-    try {
-      switch (message.action) {
-        case 'summarizePage':
-          await this.summarizeContent(this.extractPageContent());
-          sendResponse({ success: true });
-          break;
-        case 'translatePage':
-          await this.translateContent(this.extractPageContent(), message.targetLang || message.target);
-          sendResponse({ success: true });
-          break;
-        case 'simplifyContent':
-          await this.simplifyContent(this.extractPageContent());
-          sendResponse({ success: true });
-          break;
-        default:
-          sendResponse({ success: false, error: 'Unknown action' });
-      }
-    } catch (error) {
-      sendResponse({ success: false, error: error.message });
+    async init() {
+        try {
+            await this.loadSettings();
+            this.setupCoreSystems();
+            this.log('info', 'content.initialized');
+        } catch (error) {
+            this.log('error', 'content.init.failed', { error: error.message });
+        }
     }
-  }
 
-  setupNavigationObserver() {
-    const observer = new MutationObserver(() => {
-      if (document.readyState === 'complete') {
+    async loadSettings() {
+        return new Promise((resolve) => {
+            chrome.storage.sync.get({
+                enabled: true,
+                language: 'en',
+                autoSummary: false,
+                apiKey: '',
+                model: 'gemini-2.0-flash-exp'
+            }, (settings) => {
+                this.state.settings = settings;
+                this.state.isEnabled = settings.enabled;
+                resolve();
+            });
+        });
+    }
+
+    setupCoreSystems() {
+        if (!this.state.isEnabled) return;
+        
+        this.injectStyles();
+        this.setupEventListeners();
+        this.setupMessageListener();
+        this.injectFloatingButton();
+        this.setupNavigationObserver();
         this.maybeSuggestAutoSummary();
-      }
-    });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
-    this._navObserver = observer;
-  }
-
-  getSelectedText() {
-    return window.getSelection().toString().trim();
-  }
-
-  extractPageContent() {
-    // Estrategias para extraer contenido principal
-    const selectors = [
-      'article',
-      'main',
-      '[role="main"]',
-      '.main-content',
-      '.content',
-      '.post-content',
-      '.entry-content'
-    ];
-
-    for (const selector of selectors) {
-      const element = document.querySelector(selector);
-      if (element) {
-        return this.cleanText(element.innerText);
-      }
     }
 
-    // Fallback: body sin scripts y estilos
-    return this.cleanText(document.body.innerText);
-  }
+    // === UI Management ===
+    injectFloatingButton() {
+        this.elements.floatingBtn = document.createElement('div');
+        this.elements.floatingBtn.className = 'smartbrowse-floating-btn';
+        this.elements.floatingBtn.innerHTML = '🤖';
+        this.elements.floatingBtn.title = 'SmartBrowse AI Assistant';
+        this.elements.floatingBtn.setAttribute('role', 'button');
+        this.elements.floatingBtn.setAttribute('aria-label', 'Open SmartBrowse tools');
+        this.elements.floatingBtn.setAttribute('tabindex', '0');
+        
+        document.body.appendChild(this.elements.floatingBtn);
+        this.elements.floatingBtn.style.display = 'none';
 
-  cleanText(text) {
-    return text
-      .replace(/\s+/g, ' ')
-      .replace(/[\r\n]+/g, '\n')
-      .trim()
-      .substring(0, 15000); // Límite de caracteres
-  }
-
-  async summarizeContent(content) {
-    if (!content) {
-      this.showNotification('No content available to summarize', 'error');
-      return;
+        this.attachFloatingButtonEvents();
     }
 
-    this.showLoading('Generating summary...');
-    
-    try {
-      const response = await chrome.runtime.sendMessage({
-        action: 'gemini.summarize',
-        payload: { text: content }
-      });
+    attachFloatingButtonEvents() {
+        // Click handler
+        this.elements.floatingBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.toggleToolbar();
+        });
 
-      if (response.success) {
-        this.showResultOverlay('Summary', response.data);
-      } else {
-        throw new Error(response.error);
-      }
-    } catch (error) {
-      this.showNotification(`Summary failed: ${error.message}`, 'error');
-    } finally {
-      this.hideLoading();
-    }
-  }
+        // Keyboard accessibility
+        this.elements.floatingBtn.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                this.toggleToolbar();
+            }
+        });
 
-  async translateContent(content, targetLang = this.settings.language) {
-    if (!content) {
-      this.showNotification('No content available to translate', 'error');
-      return;
+        // Global click to hide toolbar
+        document.addEventListener('click', () => {
+            this.hideToolbar();
+        });
     }
 
-    this.showLoading('Translating...');
-    
-    try {
-      const response = await chrome.runtime.sendMessage({
-        action: 'gemini.translate',
-        payload: { text: content, targetLang }
-      });
-
-      if (response.success) {
-        this.showResultOverlay('Translation', response.data);
-      } else {
-        throw new Error(response.error);
-      }
-    } catch (error) {
-      this.showNotification(`Translation failed: ${error.message}`, 'error');
-    } finally {
-      this.hideLoading();
-    }
-  }
-
-  async simplifyContent(content) {
-    if (!content) {
-      this.showNotification('No content available to simplify', 'error');
-      return;
+    toggleToolbar() {
+        const existingToolbar = document.querySelector('.smartbrowse-toolbar');
+        
+        if (existingToolbar) {
+            existingToolbar.remove();
+        } else {
+            this.showToolbar();
+        }
+        this.showFloatingButton();
     }
 
-    this.showLoading('Simplifying content...');
-    
-    try {
-      const response = await chrome.runtime.sendMessage({
-        action: 'gemini.simplify',
-        payload: { text: content }
-      });
-
-      if (response.success) {
-        this.showResultOverlay('Simplified Content', response.data);
-      } else {
-        throw new Error(response.error);
-      }
-    } catch (error) {
-      this.showNotification(`Simplification failed: ${error.message}`, 'error');
-    } finally {
-      this.hideLoading();
-    }
-  }
-
-  async proofreadContent(content) {
-    if (!content) {
-      this.showNotification('No content available to proofread', 'error');
-      return;
+    showToolbar() {
+        const toolbar = this.createToolbarElement();
+        document.body.appendChild(toolbar);
+        this.attachToolbarEvents(toolbar);
+        this.positionToolbar(toolbar);
     }
 
-    this.showLoading('Proofreading...');
-    
-    try {
-      const response = await chrome.runtime.sendMessage({
-        action: 'gemini.proofread',
-        payload: { text: content }
-      });
+    createToolbarElement() {
+        const toolbar = document.createElement('div');
+        toolbar.className = 'smartbrowse-toolbar';
+        toolbar.setAttribute('role', 'region');
+        toolbar.setAttribute('aria-label', 'SmartBrowse toolbar');
+        
+        const isPdf = this.isPdfDocument();
+        const pdfButton = isPdf ? `
+            <button class="action-btn" data-action="pdf-full" aria-label="Summarize full PDF">
+                <span>🧩</span>
+                Summarize full PDF
+            </button>` : '';
 
-      if (response.success) {
-        this.showResultOverlay('Proofread Result', response.data);
-      } else {
-        throw new Error(response.error);
-      }
-    } catch (error) {
-      this.showNotification(`Proofreading failed: ${error.message}`, 'error');
-    } finally {
-      this.hideLoading();
+        toolbar.innerHTML = `
+            <div class="smartbrowse-toolbar-content">
+                <div class="toolbar-header">
+                    <span>SmartBrowse</span>
+                    <button class="close-btn" aria-label="Close toolbar">×</button>
+                </div>
+                <div class="toolbar-actions">
+                    <button class="action-btn" data-action="summarize" aria-label="Summarize">
+                        <span>📄</span>
+                        Summarize
+                    </button>
+                    <button class="action-btn" data-action="translate" aria-label="Translate">
+                        <span>🌐</span>
+                        Translate
+                    </button>
+                    <button class="action-btn" data-action="simplify" aria-label="Simplify">
+                        <span>✨</span>
+                        Simplify
+                    </button>
+                    <button class="action-btn" data-action="proofread" aria-label="Proofread">
+                        <span>🔍</span>
+                        Proofread
+                    </button>
+                    ${pdfButton}
+                </div>
+            </div>
+        `;
+
+        return toolbar;
     }
-  }
 
-  showLoading(message = 'Processing...') {
-    this.hideLoading();
-    
-    const loading = document.createElement('div');
-    loading.className = 'smartbrowse-loading';
-    loading.innerHTML = `
-      <div class="loading-content">
-        <div class="spinner"></div>
-        <p>${message}</p>
-      </div>
-    `;
-    
-    document.body.appendChild(loading);
-    this.loadingElement = loading;
-  }
+    attachToolbarEvents(toolbar) {
+        // Close button
+        toolbar.querySelector('.close-btn').addEventListener('click', (e) => {
+            e.stopPropagation();
+            toolbar.remove();
+        });
 
-  hideLoading() {
-    if (this.loadingElement) {
-      this.loadingElement.remove();
-      this.loadingElement = null;
+        // Action buttons
+        toolbar.querySelectorAll('.action-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.handleToolbarAction(btn.dataset.action);
+            });
+        });
+
+        // Prevent toolbar clicks from closing it
+        toolbar.addEventListener('click', (e) => {
+            e.stopPropagation();
+        });
     }
-  }
 
-  showResultOverlay(title, content) {
-    this.hideResultOverlay();
-    
-    const overlay = document.createElement('div');
-    overlay.className = 'smartbrowse-result-overlay';
-    overlay.setAttribute('role', 'dialog');
-    overlay.setAttribute('aria-modal', 'true');
-    overlay.innerHTML = `
-      <div class="result-content">
-        <div class="result-header">
-          <h3>${title}</h3>
-          <button class="close-btn" aria-label="Close dialog">×</button>
-        </div>
-        <div class="result-body">${content}</div>
-        <div class="result-footer">
-          <button class="copy-btn" aria-label="Copy to clipboard">Copy</button>
-          <button class="close-main-btn" aria-label="Close">Close</button>
-        </div>
-      </div>
-    `;
+    positionToolbar(toolbar) {
+        const rect = this.elements.floatingBtn.getBoundingClientRect();
+        toolbar.style.top = `${rect.bottom + 5}px`;
+        toolbar.style.right = `${window.innerWidth - rect.right}px`;
+    }
 
-    document.body.appendChild(overlay);
-    this.resultOverlay = overlay;
+    hideToolbar() {
+        const toolbar = document.querySelector('.smartbrowse-toolbar');
+        if (toolbar) toolbar.remove();
+    }
 
-    // Event listeners
-    overlay.querySelector('.close-btn').addEventListener('click', () => {
-      this.hideResultOverlay();
-    });
+    showFloatingButton() {
+        this.elements.floatingBtn.style.display = 'flex';
+        this.state.floatingBtnVisible = true;
+        
+        clearTimeout(this.hideBtnTimeout);
+        this.hideBtnTimeout = setTimeout(() => {
+            const toolbarOpen = document.querySelector('.smartbrowse-toolbar');
+            if (!toolbarOpen) {
+                this.elements.floatingBtn.style.display = 'none';
+                this.state.floatingBtnVisible = false;
+            }
+        }, this.config.FLOATING_BTN_TIMEOUT);
+    }
 
-    overlay.querySelector('.close-main-btn').addEventListener('click', () => {
-      this.hideResultOverlay();
-    });
+    // === Event Handling ===
+    setupEventListeners() {
+        // Text selection detection
+        document.addEventListener('selectionchange', () => {
+            const selectedText = this.getSelectedText();
+            if (selectedText) {
+                this.state.lastSelection = selectedText;
+                this.showFloatingButton();
+            }
+        });
 
-    overlay.querySelector('.copy-btn').addEventListener('click', () => {
-      this.copyToClipboard(content);
-    });
+        // Hotspot detection (top-right corner)
+        document.addEventListener('mousemove', (e) => {
+            if (e.clientX > window.innerWidth - this.config.HOTSPOT_MARGIN && 
+                e.clientY < this.config.HOTSPOT_MARGIN * 2) {
+                this.showFloatingButton();
+            }
+        });
 
-    // Cerrar al hacer clic fuera
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) {
+        // Keyboard shortcuts
+        document.addEventListener('keydown', (e) => {
+            if (e.ctrlKey && e.shiftKey && e.key === 'S') {
+                e.preventDefault();
+                this.processContent('summarize', this.extractPageContent());
+            }
+        });
+    }
+
+    setupMessageListener() {
+        chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+            this.handleBackgroundMessage(message, sendResponse);
+            return true;
+        });
+    }
+
+    async handleBackgroundMessage(message, sendResponse) {
+        try {
+            const content = this.extractPageContent();
+            let result;
+
+            switch (message.action) {
+                case 'summarizePage':
+                    await this.processContent('summarize', content);
+                    result = { success: true };
+                    break;
+                case 'translatePage':
+                    await this.processContent('translate', content, { 
+                        targetLang: message.targetLang 
+                    });
+                    result = { success: true };
+                    break;
+                case 'simplifyContent':
+                    await this.processContent('simplify', content);
+                    result = { success: true };
+                    break;
+                case 'proofreadSelection':
+                    await this.processContent('proofread', content);
+                    result = { success: true };
+                    break;
+                default:
+                    result = { success: false, error: 'Unknown action' };
+            }
+
+            sendResponse(result);
+        } catch (error) {
+            sendResponse({ success: false, error: error.message });
+        }
+    }
+
+    setupNavigationObserver() {
+        const observer = new MutationObserver(() => {
+            if (document.readyState === 'complete') {
+                this.maybeSuggestAutoSummary();
+            }
+        });
+        
+        observer.observe(document.documentElement, { 
+            childList: true, 
+            subtree: true 
+        });
+        
+        this.navigationObserver = observer;
+    }
+
+    // === Content Processing ===
+    handleToolbarAction(action) {
+        const selectedText = this.getSelectedText();
+        const pageContent = this.extractPageContent();
+        const isPdf = this.isPdfDocument();
+
+        const actionHandlers = {
+            summarize: () => {
+                if (isPdf && !selectedText) {
+                    this.summarizeFullPdf();
+                } else {
+                    this.processContent('summarize', selectedText || pageContent);
+                }
+            },
+            translate: () => {
+                this.processContent('translate', selectedText || pageContent);
+            },
+            simplify: () => {
+                this.processContent('simplify', selectedText || pageContent);
+            },
+            proofread: () => {
+                this.processContent('proofread', selectedText || pageContent);
+            },
+            'pdf-full': () => {
+                this.summarizeFullPdf();
+            }
+        };
+
+        const handler = actionHandlers[action];
+        if (handler) {
+            handler();
+            this.hideToolbar();
+        } else {
+            this.showNotification(`Action "${action}" not available`, 'warning');
+        }
+    }
+
+    async processContent(action, content, options = {}) {
+        if (this.state.isProcessing) {
+            this.showNotification('Another operation is in progress', 'warning');
+            return;
+        }
+
+        if (!content || content.trim().length === 0) {
+            this.showNotification('No content available to process', 'error');
+            return;
+        }
+
+        this.state.isProcessing = true;
+
+        try {
+            this.showLoading(this.getLoadingMessage(action));
+            
+            const response = await chrome.runtime.sendMessage({
+                action: `gemini.${action}`,
+                payload: { text: content, ...options }
+            });
+
+            if (response.success) {
+                this.showResultOverlay(this.getActionTitle(action), response.data);
+            } else {
+                throw new Error(response.error);
+            }
+        } catch (error) {
+            this.showNotification(`${this.getActionTitle(action)} failed: ${error.message}`, 'error');
+            this.log('error', `content.${action}.failed`, { error: error.message });
+        } finally {
+            this.hideLoading();
+            this.state.isProcessing = false;
+        }
+    }
+
+    // === Content Extraction ===
+    getSelectedText() {
+        return window.getSelection().toString().trim();
+    }
+
+    extractPageContent() {
+        const contentSelectors = [
+            'article',
+            'main',
+            '[role="main"]',
+            '.main-content',
+            '.content',
+            '.post-content',
+            '.entry-content',
+            '.article-content',
+            '#content',
+            '#main-content'
+        ];
+
+        for (const selector of contentSelectors) {
+            const element = document.querySelector(selector);
+            if (element && this.hasSubstantialContent(element)) {
+                return this.cleanText(element.textContent);
+            }
+        }
+
+        // Fallback to body content
+        return this.cleanText(document.body.textContent);
+    }
+
+    hasSubstantialContent(element) {
+        const text = element.textContent || '';
+        return text.trim().length > 500; // Minimum content threshold
+    }
+
+    cleanText(text) {
+        if (!text) return '';
+        
+        return text
+            .replace(/\s+/g, ' ')
+            .replace(/[\r\n]+/g, '\n')
+            .replace(/\s*\.\s*/g, '. ')
+            .trim()
+            .substring(0, this.config.MAX_CONTENT_LENGTH);
+    }
+
+    isPdfDocument() {
+        return /\.pdf($|\?)/i.test(window.location.href);
+    }
+
+    // === Auto-suggestion System ===
+    async maybeSuggestAutoSummary() {
+        if (!this.state.settings.autoSummary || this.autoSuggestShown) return;
+        
+        const content = this.extractPageContent();
+        if (!content || content.length < this.config.AUTO_SUGGEST_THRESHOLD) return;
+
+        this.autoSuggestShown = true;
+        this.showAutoSuggestion(content);
+    }
+
+    showAutoSuggestion(content) {
+        const suggestion = document.createElement('div');
+        suggestion.className = 'smartbrowse-suggestion';
+        suggestion.setAttribute('role', 'dialog');
+        suggestion.setAttribute('aria-modal', 'false');
+        
+        suggestion.innerHTML = `
+            <div class="suggestion-content">
+                <div class="suggestion-header">
+                    <span class="suggestion-icon">💡</span>
+                    <span class="suggestion-title">SmartBrowse Suggestion</span>
+                </div>
+                <div class="suggestion-text">Long article detected. Would you like to summarize it?</div>
+                <div class="suggestion-actions">
+                    <button class="suggestion-btn primary" aria-label="Summarize now">Summarize</button>
+                    <button class="suggestion-btn secondary" aria-label="Dismiss suggestion">Dismiss</button>
+                </div>
+            </div>
+        `;
+
+        document.body.appendChild(suggestion);
+        this.positionSuggestion(suggestion);
+
+        // Event handlers
+        suggestion.querySelector('.suggestion-btn.primary').addEventListener('click', async (e) => {
+            e.stopPropagation();
+            suggestion.remove();
+            await this.processContent('summarize', content);
+        });
+
+        suggestion.querySelector('.suggestion-btn.secondary').addEventListener('click', (e) => {
+            e.stopPropagation();
+            suggestion.remove();
+        });
+
+        // Auto-dismiss on outside click
+        document.addEventListener('click', function dismissSuggestion() {
+            suggestion.remove();
+            document.removeEventListener('click', dismissSuggestion, true);
+        }, true);
+    }
+
+    positionSuggestion(suggestion) {
+        if (this.state.floatingBtnVisible && this.elements.floatingBtn) {
+            const rect = this.elements.floatingBtn.getBoundingClientRect();
+            suggestion.style.top = `${rect.bottom + 8}px`;
+            suggestion.style.right = `${window.innerWidth - rect.right}px`;
+        } else {
+            // Position in top-right corner
+            suggestion.style.top = '20px';
+            suggestion.style.right = '20px';
+        }
+    }
+
+    // === PDF Processing ===
+    async summarizeFullPdf() {
+        if (this.state.isProcessing) {
+            this.showNotification('Another operation is in progress', 'warning');
+            return;
+        }
+
+        this.state.isProcessing = true;
+
+        try {
+            this.showLoading('Extracting and summarizing PDF...');
+            
+            const response = await chrome.runtime.sendMessage({
+                action: 'pdf.extractAndSummarize',
+                payload: { 
+                    url: window.location.href, 
+                    lang: this.state.settings.language || 'en' 
+                }
+            });
+
+            if (response.success) {
+                this.showResultOverlay('PDF Summary', response.data);
+            } else {
+                throw new Error(response.error);
+            }
+        } catch (error) {
+            this.showNotification(`PDF processing failed: ${error.message}`, 'error');
+            this.log('error', 'pdf.processing.failed', { error: error.message });
+        } finally {
+            this.hideLoading();
+            this.state.isProcessing = false;
+        }
+    }
+
+    // === UI Components ===
+    showLoading(message = 'Processing...') {
+        this.hideLoading();
+        
+        const loading = document.createElement('div');
+        loading.className = 'smartbrowse-loading';
+        loading.innerHTML = `
+            <div class="loading-content">
+                <div class="spinner"></div>
+                <p class="loading-message">${message}</p>
+            </div>
+        `;
+        
+        document.body.appendChild(loading);
+        this.elements.loading = loading;
+    }
+
+    hideLoading() {
+        if (this.elements.loading) {
+            this.elements.loading.remove();
+            this.elements.loading = null;
+        }
+    }
+
+    showResultOverlay(title, content) {
         this.hideResultOverlay();
-      }
-    });
-  }
+        
+        const overlay = document.createElement('div');
+        overlay.className = 'smartbrowse-result-overlay';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.setAttribute('aria-label', title);
+        
+        overlay.innerHTML = `
+            <div class="result-content">
+                <div class="result-header">
+                    <h3 class="result-title">${title}</h3>
+                    <button class="close-btn" aria-label="Close dialog">×</button>
+                </div>
+                <div class="result-body">${this.escapeHtml(content)}</div>
+                <div class="result-footer">
+                    <button class="result-btn copy-btn" aria-label="Copy to clipboard">
+                        <span class="btn-icon">📋</span>
+                        Copy
+                    </button>
+                    <button class="result-btn close-btn" aria-label="Close dialog">
+                        <span class="btn-icon">✕</span>
+                        Close
+                    </button>
+                </div>
+            </div>
+        `;
 
-  hideResultOverlay() {
-    if (this.resultOverlay) {
-      this.resultOverlay.remove();
-      this.resultOverlay = null;
+        document.body.appendChild(overlay);
+        this.elements.resultOverlay = overlay;
+        this.attachResultOverlayEvents(overlay, content);
     }
-  }
 
-  showNotification(message, type = 'info') {
-    const notification = document.createElement('div');
-    notification.className = `smartbrowse-notification ${type}`;
-    notification.textContent = message;
-    notification.setAttribute('role', 'status');
-    notification.setAttribute('aria-live', 'polite');
-    
-    document.body.appendChild(notification);
+    attachResultOverlayEvents(overlay, content) {
+        // Close buttons
+        overlay.querySelectorAll('.close-btn').forEach(btn => {
+            btn.addEventListener('click', () => this.hideResultOverlay());
+        });
 
-    setTimeout(() => {
-      notification.remove();
-    }, 3000);
-  }
+        // Copy button
+        overlay.querySelector('.copy-btn').addEventListener('click', () => {
+            this.copyToClipboard(content);
+        });
 
-  copyToClipboard(text) {
-    navigator.clipboard.writeText(text).then(() => {
-      this.showNotification('Copied to clipboard!', 'success');
-    }).catch(() => {
-      this.showNotification('Failed to copy', 'error');
-    });
-  }
+        // Close on backdrop click
+        overlay.addEventListener('click', (e) => {
+            if (e.target === overlay) {
+                this.hideResultOverlay();
+            }
+        });
 
-  async summarizeFullPdf() {
-    try {
-      this.showLoading('Extracting and summarizing PDF...');
-      const lang = await new Promise((resolve) => {
-        try { chrome.storage.sync.get({ language: 'en' }, (res) => resolve(res.language || 'en')); }
-        catch (_) { resolve('en'); }
-      });
-      const res = await new Promise((resolve) => chrome.runtime.sendMessage({
-        action: 'pdf.extractAndSummarize',
-        payload: { url: location.href, lang }
-      }, resolve));
-      if (res?.success) {
-        this.showResultOverlay('PDF Summary', res.data);
-      } else {
-        throw new Error(res?.error || 'Failed to summarize PDF');
-      }
-    } catch (e) {
-      this.showNotification(String(e?.message || e), 'error');
-    } finally {
-      this.hideLoading();
+        // Close on Escape key
+        const escapeHandler = (e) => {
+            if (e.key === 'Escape') {
+                this.hideResultOverlay();
+                document.removeEventListener('keydown', escapeHandler);
+            }
+        };
+        document.addEventListener('keydown', escapeHandler);
     }
-  }
+
+    hideResultOverlay() {
+        if (this.elements.resultOverlay) {
+            this.elements.resultOverlay.remove();
+            this.elements.resultOverlay = null;
+        }
+    }
+
+    showNotification(message, type = 'info') {
+        const notification = document.createElement('div');
+        notification.className = `smartbrowse-notification ${type}`;
+        notification.textContent = message;
+        notification.setAttribute('role', 'status');
+        notification.setAttribute('aria-live', 'polite');
+        
+        document.body.appendChild(notification);
+
+        setTimeout(() => {
+            if (notification.parentNode) {
+                notification.remove();
+            }
+        }, 4000);
+    }
+
+    // === Utility Methods ===
+    copyToClipboard(text) {
+        navigator.clipboard.writeText(text).then(() => {
+            this.showNotification('Copied to clipboard!', 'success');
+        }).catch(() => {
+            this.showNotification('Failed to copy to clipboard', 'error');
+        });
+    }
+
+    escapeHtml(unsafe) {
+        return unsafe
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#039;");
+    }
+
+    getLoadingMessage(action) {
+        const messages = {
+            summarize: 'Generating summary...',
+            translate: 'Translating content...',
+            simplify: 'Simplifying content...',
+            proofread: 'Proofreading content...'
+        };
+        return messages[action] || 'Processing...';
+    }
+
+    getActionTitle(action) {
+        const titles = {
+            summarize: 'Summary',
+            translate: 'Translation',
+            simplify: 'Simplified Content',
+            proofread: 'Proofread Result'
+        };
+        return titles[action] || 'Result';
+    }
+
+    injectStyles() {
+        // Styles are injected from styles.css
+        // This method is kept for future extensibility
+    }
+
+    log(level, event, data = {}) {
+        // In a production environment, this would send logs to a monitoring service
+        if (level === 'error') {
+            console.error(`[SmartBrowse] ${event}:`, data);
+        } else if (level === 'warn') {
+            console.warn(`[SmartBrowse] ${event}:`, data);
+        } else {
+            console.log(`[SmartBrowse] ${event}:`, data);
+        }
+    }
 }
 
-// Inicializar cuando el DOM esté listo
+// Initialize when DOM is ready
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => new SmartBrowseContent());
+    document.addEventListener('DOMContentLoaded', () => new SmartBrowseContent());
 } else {
-  new SmartBrowseContent();
+    new SmartBrowseContent();
 }
