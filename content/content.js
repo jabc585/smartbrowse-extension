@@ -64,7 +64,7 @@ class SmartBrowseContent {
     injectFloatingButton() {
         this.elements.floatingBtn = document.createElement('div');
         this.elements.floatingBtn.className = 'smartbrowse-floating-btn';
-        this.elements.floatingBtn.textContent = 'SB';
+        this.elements.floatingBtn.textContent = '';
         this.elements.floatingBtn.title = 'SmartBrowse AI Assistant';
         this.elements.floatingBtn.setAttribute('role', 'button');
         this.elements.floatingBtn.setAttribute('aria-label', 'Open SmartBrowse tools');

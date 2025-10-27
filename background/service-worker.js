@@ -249,32 +249,89 @@ class SmartBrowseBackground {
   // === Action Handlers ===
   async handlePdfOffscreen(payload) {
     const { url, lang } = payload;
-    
     if (!url) throw new Error('PDF URL is required');
-    
     await this.ensureHostPermission(url);
-    
-    const pdfjsLib = await this.importPdfJs();
-    const arrayBuffer = await this.fetchArrayBuffer(url);
-    let extractedText = await this.extractPdfText(pdfjsLib, arrayBuffer);
 
-    if (!extractedText || extractedText.trim().length < 100) {
-      throw new Error('No readable text found in PDF (may be scanned images)');
+    // Extract text via offscreen document
+    const extract = await this.extractPdfViaOffscreen(url, { maxPages: this.config.MAX_PDF_PAGES, maxChars: this.config.MAX_PDF_CHARS });
+    if (!extract?.success) throw new Error(extract?.error || 'PDF extraction failed');
+    let extractedText = String(extract.data || '').trim();
+    // OCR fallback if not enough text (likely scanned PDF)
+    if (!extractedText || extractedText.length < 200) {
+      // Ask offscreen to rasterize first N pages
+      const ras = await new Promise((resolve) => {
+        chrome.runtime.sendMessage({ action: 'offscreen.pdf.extract', payload: { url, mode: 'rasterize', raster: { maxPages: 5, scale: 1.5 } } }, resolve);
+      });
+      if (!ras?.success) throw new Error(ras?.error || 'Failed to rasterize PDF for OCR');
+      const images = Array.isArray(ras.data) ? ras.data.slice(0, 5) : [];
+      if (!images.length) throw new Error('No images available for OCR');
+
+      const settings = await this.getStoredSettings();
+      const language = lang || settings.language || 'en';
+      const ocrText = await this.ocrImagesWithGemini(images, language);
+      extractedText = String(ocrText || '').trim();
+      if (!extractedText) throw new Error('OCR could not extract readable text');
     }
 
     const originalWordCount = this.countWords(extractedText);
     if (originalWordCount > this.config.MAX_WORDS) {
       extractedText = this.limitWords(extractedText);
-      this.log('info', 'pdf.text.truncated', {
-        originalWords: originalWordCount,
-        finalWords: this.config.MAX_WORDS
-      });
+      this.log('info', 'pdf.text.truncated', { originalWords: originalWordCount, finalWords: this.config.MAX_WORDS });
     }
 
-    const chunks = this.chunkText(extractedText);
-    const summary = await this.summarizeChunksOffscreen(chunks, lang);
-    
-    return summary;
+    const chunks = this.chunkText(extractedText, this.config.CHUNK_SIZE);
+    const partialSummaries = [];
+    const settings = await this.getStoredSettings();
+    const model = settings.model;
+    const apiKey = settings.apiKey;
+    const language = lang || settings.language || 'en';
+    for (let i = 0; i < chunks.length; i++) {
+      const prefix = language && language !== 'en'
+        ? `Resume el siguiente fragmento del PDF en ${language}. Mantén los puntos clave, sin redundancias. Fragmento ${i + 1} de ${chunks.length}:\n\n`
+        : `Summarize this PDF fragment in concise bullet points. Keep key facts, no redundancy. Fragment ${i + 1} of ${chunks.length}:\n\n`;
+      const prompt = `${prefix}${chunks[i]}`;
+      const resp = await this.callGeminiAPI(model, apiKey, prompt);
+      partialSummaries.push(resp.text);
+      await new Promise(r => setTimeout(r, this.config.REQUEST_DELAY));
+    }
+    const finalPrompt = language && language !== 'en'
+      ? `Combina estos resúmenes parciales en uno coherente en ${language}. Evita repeticiones, mantén precisión y claridad.\n\n${partialSummaries.join('\n\n')}`
+      : `Combine these partial summaries into one coherent, non-redundant summary with clear bullet points.\n\n${partialSummaries.join('\n\n')}`;
+    const final = await this.callGeminiAPI(model, apiKey, finalPrompt);
+    return final.text;
+  }
+
+  async callGeminiVisionAPI(model, apiKey, prompt, images = []) {
+    const version = 'v1beta';
+    const url = `https://generativelanguage.googleapis.com/${version}/models/${model}:generateContent?key=${apiKey}`;
+    const parts = [];
+    for (const img of images) {
+      if (img?.mime && img?.data) {
+        parts.push({ inline_data: { mime_type: img.mime, data: img.data } });
+      }
+    }
+    parts.push({ text: prompt });
+    const body = { contents: [{ parts }], generationConfig: { temperature: 0.2, maxOutputTokens: 2048 } };
+    const start = Date.now();
+    const resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!resp.ok) {
+      const t = await resp.text();
+      throw new Error(`Vision HTTP ${resp.status}: ${t}`);
+    }
+    const data = await resp.json();
+    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    return { text: text.trim(), latency: Date.now() - start };
+  }
+
+  async ocrImagesWithGemini(images, language = 'en') {
+    const settings = await this.getStoredSettings();
+    if (!settings.apiKey) throw new Error('API key required for OCR');
+    const model = settings.model || 'gemini-2.5-flash';
+    const prompt = language && language !== 'en'
+      ? `Extrae únicamente el texto legible de estas páginas de un PDF escaneado y devuelve el texto plano en ${language}, sin comentarios ni explicación.`
+      : `Extract only the readable text from these scanned PDF pages and return plain text in English, with no commentary.`;
+    const result = await this.callGeminiVisionAPI(model, settings.apiKey, prompt, images);
+    return result.text;
   }
 
   async summarizeChunksOffscreen(chunks, language) {
@@ -385,6 +442,20 @@ class SmartBrowseBackground {
     } catch (_) {}
   }
 
+  async extractPdfViaOffscreen(pdfUrl, limits) {
+    await this.ensureOffscreen();
+    return await new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage(
+          { action: 'offscreen.pdf.extract', payload: { url: pdfUrl, limits } },
+          (resp) => resolve(resp)
+        );
+      } catch (e) {
+        resolve({ success: false, error: e?.message || String(e) || 'Offscreen messaging failed' });
+      }
+    });
+  }
+
   // === Message Handling ===
   setupMessageListener() {
     chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -395,6 +466,12 @@ class SmartBrowseBackground {
 
   async handleMessage(message, sender, sendResponse) {
     try {
+      // Ensure PDF extraction is routed to offscreen document
+      if (message?.action === 'pdf.extractAndSummarize') {
+        const result = await this.handlePdfOffscreen(message.payload || {});
+        sendResponse({ success: true, data: result });
+        return;
+      }
       const result = await this.processMessage(message);
       sendResponse({ success: true, data: result });
     } catch (error) {
@@ -550,7 +627,8 @@ class SmartBrowseBackground {
 
     // Console logging in development
     if (level === 'error') {
-      console.error(`[SmartBrowse] ${event}:`, data);
+      try { console.error(`[SmartBrowse] ${event}: ${JSON.stringify(data)}`); }
+      catch (_) { console.error(`[SmartBrowse] ${event}:`, data); }
     }
   }
 }
